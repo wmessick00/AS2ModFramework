@@ -162,6 +162,7 @@ namespace AS2.ModApi
             if (NoGuiContext("AS2Ui.Header")) return HeaderHeight(!Str.IsBlank(subtitle));
 
             bool subtitled = !Str.IsBlank(subtitle);
+            float height = HeaderHeight(subtitled);
 
             try
             {
@@ -174,12 +175,17 @@ namespace AS2.ModApi
                 if (!Str.IsBlank(title))
                     GUI.Label(ContentRect(dialog, y, TitleHeight * u), title, Title);
 
-                if (subtitled)
-                    GUI.Label(ContentRect(dialog, y + TitleHeight * u, SubtitleHeight * u), subtitle, Dim);
+                if (subtitled && DimWrap != null)
+                {
+                    Rect sub = ContentRect(dialog, y + TitleHeight * u, SubtitleHeight * u);
+                    sub.height = Mathf.Max(sub.height, Mathf.Ceil(TextHeight(DimWrap, subtitle, sub.width)));
+                    height += sub.height - SubtitleHeight * u;
+                    GUI.Label(sub, subtitle, DimWrap);
+                }
             }
             catch (Exception ex) { WarnOnce("AS2Ui.Header could not draw: " + ex.Message); }
 
-            return HeaderHeight(subtitled);
+            return height;
         }
 
         /// <summary>What is left of the dialog between a header and a footer</summary>
@@ -333,6 +339,7 @@ namespace AS2.ModApi
         private static bool _fontSearched;
         private static Font _menuFont;
         private static Texture2D _white;
+        private static GUIStyle _toggleMark;
 
         /// <summary>The style for a hit area that draws nothing</summary>
         // A control whose look is already drawn by hand and needs GUI.Button only for the click
@@ -353,6 +360,7 @@ namespace AS2.ModApi
 
         /// <summary>Dim and wrapping, top-aligned, for prose that genuinely runs to several lines</summary>
         public static GUIStyle DimWrap { get; private set; }
+        internal static GUIStyle LabelWrap { get; private set; }
 
         /// <summary>The line height of a style, or the fallback when the styles are not built</summary>
         // EnsureStyles logs and gives up rather than throwing, so every one of the properties above
@@ -415,6 +423,10 @@ namespace AS2.ModApi
             Label.wordWrap = false;
             Label.padding = new RectOffset(0, 0, 0, 0);
 
+            LabelWrap = new GUIStyle(Label);
+            LabelWrap.alignment = TextAnchor.UpperLeft;
+            LabelWrap.wordWrap = true;
+
             LabelRight = new GUIStyle(Label);
             LabelRight.alignment = TextAnchor.MiddleRight;
 
@@ -434,6 +446,16 @@ namespace AS2.ModApi
             DimWrap = new GUIStyle(Dim);
             DimWrap.alignment = TextAnchor.UpperLeft;
             DimWrap.wordWrap = true;
+
+            // A text glyph gives the X horizontal ends and antialiased diagonals.
+            _toggleMark = new GUIStyle
+            {
+                font = Resources.GetBuiltinResource<Font>("Arial.ttf"),
+                fontSize = FontSize(34f),
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter
+            };
+            _toggleMark.normal.textColor = Color.black;
 
             // Last, so that these only claim "built at this size" once every style above exists.
             _builtWidth = Screen.width;
@@ -648,35 +670,19 @@ namespace AS2.ModApi
             return AS2UiGeometry.ValueAt(mouseX, trackX, handleW, usable, min, span);
         }
 
-        /// <summary>The game's checkbox: a white square with a cross when set</summary>
-        // The GUI matrix is restored in a finally. It rotates twice while drawing the cross, and a
-        // throw between the rotation and the restore leaves every later control in the frame drawn
-        // at 45 degrees -- a spectacular failure to pin on whichever mod drew next
+        /// <summary>A white square with an upright X when checked</summary>
         public static bool Toggle(Rect r, bool value)
         {
             if (NoGuiContext("AS2Ui.Toggle")) return value;
 
-            Matrix4x4 matrix = GUI.matrix;
             try
             {
-                float u = Unit;
-                float box = 34f * u;
+                EnsureStyles();
+                float box = 42f * Unit;
                 var boxRect = new Rect(r.x, r.center.y - box * 0.5f, box, box);
 
                 Fill(boxRect, TextColor);
-                if (value)
-                {
-                    float inset = 7f * u;
-                    var inner = new Rect(boxRect.x + inset, boxRect.y + inset, box - inset * 2f, box - inset * 2f);
-                    float t = Mathf.Max(1f, 4f * u);
-                    // Two bars rotated into a cross, drawn with the GUI matrix so it stays crisp.
-                    GUIUtility.RotateAroundPivot(45f, inner.center);
-                    Fill(new Rect(inner.x, inner.center.y - t * 0.5f, inner.width, t), PanelBg);
-                    GUI.matrix = matrix;
-                    GUIUtility.RotateAroundPivot(-45f, inner.center);
-                    Fill(new Rect(inner.x, inner.center.y - t * 0.5f, inner.width, t), PanelBg);
-                    GUI.matrix = matrix;
-                }
+                if (value && _toggleMark != null) GUI.Label(boxRect, "X", _toggleMark);
 
                 if (GUI.Button(boxRect, GUIContent.none, Invisible)) value = !value;
                 return value;
@@ -686,7 +692,6 @@ namespace AS2.ModApi
                 WarnOnce("AS2Ui.Toggle failed: " + ex.Message);
                 return value;
             }
-            finally { GUI.matrix = matrix; }
         }
 
         /// <summary>A whole settings row for a boolean</summary>
@@ -881,10 +886,7 @@ namespace AS2.ModApi
         /// <summary>Strip kept clear at the right of a list for the scrollbar to ride in</summary>
         public const float ScrollGutter = 44f;
 
-        /// <summary>Side of the scrollbar's thumb</summary>
-        // Square, and the same size however long the list is, because that is what the game draws
-        // A proportional thumb is more informative and looks nothing like it -- on a list one row
-        // too tall it covers almost the whole track
+        /// <summary>Design width and minimum design height of the scrollbar thumb</summary>
         public const float ScrollThumb = 28f;
 
         /// <summary>Thickness of the rail a handle travels along</summary>
@@ -897,6 +899,8 @@ namespace AS2.ModApi
         public const float TrackThickness = 12f;
 
         private static readonly int ScrollbarHash = "AS2UiScrollbar".GetHashCode();
+        private static int _scrollDragControl;
+        private static float _scrollGrabOffset;
 
         /// <summary>Whose turn the one shared scroll view is</summary>
         // IMGUI keeps one clip stack, so one view can be open however many mods draw
@@ -907,16 +911,25 @@ namespace AS2.ModApi
         // that left a view open
         private static readonly ScrollTurns Turns = new ScrollTurns();
 
-        /// <summary>Which IMGUI event this is, so a scroll turn lasts one event and not one frame (#89)</summary>
-        private static readonly GuiEvents Events = new GuiEvents();
-
-        /// <summary>Notes the IMGUI event in progress. ModApiPlugin calls this from its own OnGUI</summary>
-        // AS2Ui sees an event only when a mod calls into it. The plugin's OnGUI runs for every event
-        // it is handed, so an event no mod drew in still moves the count on. See GuiEvents
-        internal static void NoteEvent()
+        // The plugin also samples this in OnGUI for the fallback when no mod drew in an event.
+        internal static int CurrentGuiInvocation()
         {
-            Event e = Event.current;
-            if (e != null) Events.Current(Time.frameCount, (int)e.rawType);
+            Event current = Event.current;
+            return GuiEvents.Shared.Current(Time.frameCount, current != null ? (int)current.rawType : -1);
+        }
+
+        // A panel can close while the scrollbar has capture and never draw on MouseUp.
+        internal static void ReleaseInactiveScrollDrag()
+        {
+            if (_scrollDragControl == 0) return;
+            if (GUIUtility.hotControl != _scrollDragControl) _scrollDragControl = 0;
+            else if (!Input.GetMouseButton(0)) ReleaseScrollDrag();
+        }
+
+        private static void ReleaseScrollDrag()
+        {
+            GUIUtility.hotControl = 0;
+            _scrollDragControl = 0;
         }
 
         /// <summary>
@@ -925,6 +938,7 @@ namespace AS2.ModApi
         /// </summary>
         private static Rect _scrollBody;
         private static float _scrollContent;
+        private static int _scrollControl;
 
         /// <summary>Opens a scrolling list over <paramref name="body"/> and returns the row rect</summary>
         // Close it with <see cref="EndScroll"/>, which draws the scrollbar:
@@ -934,23 +948,18 @@ namespace AS2.ModApi
         // The returned rect starts at 0,0, because coordinates inside a scroll view are relative to
         // it. That is also why the column constants measure from a row's own x
         // Narrower than the body by ScrollGutter, leaving the bar somewhere to ride
-        // The view is the full width of the body on purpose. Size it to the rows and a horizontal
-        // scrollbar gets in: EndScrollView clamps the horizontal offset to (view - visible), which
-        // goes negative once the view is narrower, and one wheel tick shunts the list sideways
-        // Equal widths make the horizontal range exactly zero
+        // Keep the view as wide as its viewport so Unity has no horizontal scroll range.
         [MethodImpl(MethodImplOptions.NoInlining)]   // GetCallingAssembly must see the mod, not us
         public static Rect BeginScroll(Rect body, ref Vector2 scroll, float contentHeight)
         {
-            float gutter = ScrollGutter * Unit;
-            var rows = new Rect(0f, 0f, Mathf.Max(0f, body.width - gutter), Mathf.Max(0f, contentHeight));
+            var rows = new Rect(0f, 0f, ScrollRowsWidth(body), Mathf.Max(0f, contentHeight));
 
             if (NoGuiContext("AS2Ui.BeginScroll")) return rows;
 
             // Who is asking, so that a view left open can be attributed to the mod that left it, and
             // so that one mod's leak cannot refuse the next mod a scroll view. See ScrollTurns.
-            // rawType, not type: see GuiEvents for what a Use() between two calls would otherwise do.
-            int imguiEvent = Events.Current(Time.frameCount, (int)Event.current.rawType);
-            ScrollBegin turn = Turns.Begin(Assembly.GetCallingAssembly(), imguiEvent);
+            Assembly owner = Assembly.GetCallingAssembly();
+            ScrollBegin turn = Turns.Begin(owner, CurrentGuiInvocation());
             if (turn.Warning != null) WarnOnce(turn.Warning);
             if (!turn.Open) return rows;
 
@@ -959,6 +968,10 @@ namespace AS2.ModApi
             try
             {
                 scroll.y = Mathf.Clamp(scroll.y, 0f, Mathf.Max(0f, contentHeight - body.height));
+
+                // Claim the id before list controls. Rows may add, skip or consume controls
+                // between MouseDown and MouseDrag, and the scrollbar needs the same id for both.
+                _scrollControl = GUIUtility.GetControlID(ControlIds.HintFor(ScrollbarHash, owner), FocusType.Passive);
 
                 // GUIStyle.none for both bars: Unity's vertical one is the wrong skin, and its
                 // horizontal one used to appear uninvited at small window sizes, where a fixed 15px
@@ -984,6 +997,11 @@ namespace AS2.ModApi
             return rows;
         }
 
+        internal static float ScrollRowsWidth(Rect body)
+        {
+            return Mathf.Max(0f, body.width - ScrollGutter * Unit);
+        }
+
         /// <summary>
         /// Closes the list <see cref="BeginScroll"/> opened and draws the scrollbar beside it,
         /// updating <paramref name="scroll"/> when the player drags the thumb.
@@ -991,92 +1009,37 @@ namespace AS2.ModApi
         [MethodImpl(MethodImplOptions.NoInlining)]   // GetCallingAssembly must see the mod, not us
         public static void EndScroll(ref Vector2 scroll)
         {
+            if (NoGuiContext("AS2Ui.EndScroll")) return;
+
             Assembly owner = Assembly.GetCallingAssembly();
-            ScrollEnd turn = Turns.End(owner);
+            ScrollEnd turn = Turns.End(owner, CurrentGuiInvocation());
             if (turn.Warning != null) WarnOnce(turn.Warning);
             if (!turn.Close) return;
 
             try
             {
-                GUI.EndScrollView();
+                // The native wheel path defers the offset and applies a fixed 20px multiplier.
+                // Handle it after the clip has popped, in the same coordinates as the viewport.
+                GUI.EndScrollView(false);
 
-                float gutter = ScrollGutter * Unit;
+                float gutter = Mathf.Min(_scrollBody.width, ScrollGutter * Unit);
                 var track = new Rect(_scrollBody.xMax - gutter, _scrollBody.y, gutter, _scrollBody.height);
-                scroll.y = ScrollbarFor(owner, track, scroll.y, _scrollContent);
+                scroll.y = DrawScrollbar(_scrollControl, track, _scrollBody, scroll.y, _scrollContent);
             }
             catch (Exception ex) { WarnOnce("AS2Ui.EndScroll failed: " + ex.Message); }
         }
 
-        /// <summary>The game's vertical scrollbar, drawn rather than styled</summary>
-        // A pale square thumb on a track a shade lighter than the panel behind it
-        // Returns the new scroll offset
-        // Nothing drawn and no control claimed when the content already fits. The offset comes back
-        // as 0, since no other value is in range
-        // Clicking anywhere in the track jumps the thumb to the cursor and starts a drag, which is
-        // how <see cref="Slider"/> and the game's own lists behave
-        // Keyed to the calling mod, as <see cref="Slider"/> is #86
+        /// <summary>Draws a vertical scrollbar and handles wheel input over its track</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static float Scrollbar(Rect track, float scrollY, float contentHeight)
-        {
-            return ScrollbarFor(Assembly.GetCallingAssembly(), track, scrollY, contentHeight);
-        }
-
-        private static float ScrollbarFor(Assembly owner, Rect track, float scrollY, float contentHeight)
         {
             if (NoGuiContext("AS2Ui.Scrollbar")) return scrollY;
 
             try
             {
-                float hidden = contentHeight - track.height;
-                if (hidden <= 0f) return 0f;
-
-                float u = Unit;
-                float size = Mathf.Max(4f, ScrollThumb * u);
-                float rail = Mathf.Max(2f, TrackThickness * u);
-                float travel = Mathf.Max(1f, track.height - size);
-
-                // Rail and thumb share a centre line; the thumb overhangs on both sides. The hit
-                // test below still uses the whole gutter, so a thin rail costs no click target.
-                float thumbX = track.x + (track.width - size) * 0.5f;
-                float railX = track.x + (track.width - rail) * 0.5f;
-
+                Assembly owner = Assembly.GetCallingAssembly();
                 int id = GUIUtility.GetControlID(ControlIds.HintFor(ScrollbarHash, owner), FocusType.Passive);
-                Event e = Event.current;
-
-                switch (e.GetTypeForControl(id))
-                {
-                    case EventType.MouseDown:
-                        if (e.button == 0 && track.Contains(e.mousePosition))
-                        {
-                            GUIUtility.hotControl = id;
-                            scrollY = ScrollAt(e.mousePosition.y, track.y, size, travel, hidden);
-                            e.Use();
-                        }
-                        break;
-
-                    case EventType.MouseDrag:
-                        if (GUIUtility.hotControl == id)
-                        {
-                            scrollY = ScrollAt(e.mousePosition.y, track.y, size, travel, hidden);
-                            e.Use();
-                        }
-                        break;
-
-                    case EventType.MouseUp:
-                        if (GUIUtility.hotControl == id)
-                        {
-                            GUIUtility.hotControl = 0;
-                            e.Use();
-                        }
-                        break;
-                }
-
-                Fill(new Rect(railX, track.y, rail, track.height), PanelBorder);
-
-                float t = Mathf.Clamp01(scrollY / hidden);
-                Fill(new Rect(thumbX, track.y + travel * t, size, size), TextColor);
-
-                return scrollY;
+                return DrawScrollbar(id, track, track, scrollY, contentHeight);
             }
             catch (Exception ex)
             {
@@ -1085,9 +1048,58 @@ namespace AS2.ModApi
             }
         }
 
-        private static float ScrollAt(float mouseY, float trackY, float size, float travel, float hidden)
+        private static float DrawScrollbar(int id, Rect track, Rect wheelArea, float scrollY, float contentHeight)
         {
-            return AS2UiGeometry.ScrollAt(mouseY, trackY, size, travel, hidden);
+            float hidden = Mathf.Max(0f, contentHeight - track.height);
+            scrollY = Mathf.Clamp(scrollY, 0f, hidden);
+            bool dragging = _scrollDragControl == id && GUIUtility.hotControl == id;
+            Event e = Event.current;
+            if (hidden <= 0f || track.height <= 1f || track.width <= 0f)
+            {
+                if (dragging) ReleaseScrollDrag();
+                return scrollY;
+            }
+
+            // rawType also releases capture when a control earlier in this callback used MouseUp.
+            if (dragging && (e.type == EventType.Ignore || (e.rawType == EventType.MouseUp && e.button == 0)))
+            {
+                ReleaseScrollDrag();
+                dragging = false;
+                if (e.type == EventType.MouseUp) e.Use();
+            }
+
+            float u = Unit;
+            float height = AS2UiGeometry.ScrollThumbHeight(track.height, contentHeight, Mathf.Max(18f, ScrollThumb * u));
+            float travel = track.height - height;
+            bool overTrack = track.Contains(e.mousePosition);
+
+            if (e.type == EventType.ScrollWheel && e.delta.y != 0f && wheelArea.Contains(e.mousePosition))
+            {
+                scrollY = AS2UiGeometry.ScrollByWheel(scrollY, e.delta.y, u, hidden);
+                e.Use();
+            }
+            else if (e.GetTypeForControl(id) == EventType.MouseDown && e.button == 0 && overTrack)
+            {
+                float thumbY = track.y + travel * scrollY / hidden;
+                _scrollGrabOffset = AS2UiGeometry.ScrollGrabOffset(e.mousePosition.y, thumbY, height);
+                _scrollDragControl = id;
+                GUIUtility.hotControl = id;
+                dragging = true;
+                scrollY = AS2UiGeometry.ScrollAtGrab(e.mousePosition.y, track.y, _scrollGrabOffset, travel, hidden);
+                e.Use();
+            }
+            else if (dragging && e.GetTypeForControl(id) == EventType.MouseDrag)
+            {
+                scrollY = AS2UiGeometry.ScrollAtGrab(e.mousePosition.y, track.y, _scrollGrabOffset, travel, hidden);
+                e.Use();
+            }
+
+            float width = Mathf.Min(track.width, Mathf.Max(10f, ScrollThumb * u));
+            float rail = Mathf.Min(width, Mathf.Max(2f, TrackThickness * u));
+            Fill(new Rect(track.center.x - rail * 0.5f, track.y, rail, track.height),
+                 overTrack || dragging ? ButtonBgHover : PanelBorder);
+            Fill(new Rect(track.center.x - width * 0.5f, track.y + travel * scrollY / hidden, width, height), TextColor);
+            return scrollY;
         }
     }
 }

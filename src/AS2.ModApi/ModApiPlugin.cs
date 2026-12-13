@@ -51,6 +51,7 @@ namespace AS2.ModApi
             try
             {
                 _harmony = new Harmony(Id);
+                ScorecardReader.SongKeys = new SongKeyHistory(() => AS2Paths.DataFile("as2-song-identifiers.tsv"));
                 Patches.ApplyAll(_harmony);
                 Log.LogInfo("Mod API ready. Game root: " + TargetResolver.GameRoot);
             }
@@ -78,7 +79,7 @@ namespace AS2.ModApi
             int previousDepth = GUI.depth;
             try
             {
-                AS2Ui.NoteEvent();
+                AS2Ui.CurrentGuiInvocation();
                 AS2Ui.EnsureStyles();
                 GUI.depth = -900;
                 AS2ModMenu.Draw();
@@ -89,6 +90,11 @@ namespace AS2.ModApi
                 AS2ModMenu.Close();
             }
             finally { GUI.depth = previousDepth; }
+        }
+
+        private void LateUpdate()
+        {
+            AS2Ui.ReleaseInactiveScrollDrag();
         }
 
         /// <summary>

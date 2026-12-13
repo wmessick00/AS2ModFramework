@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using static AS2.Tests.Check;
 
 namespace AS2.ModApi.Tests
@@ -49,7 +51,8 @@ namespace AS2.ModApi.Tests
             AWholeScorecardReadsAndSaysNothing();
             AMissingSongFieldIsNamedAndCostsOnlyTheSong();
             EveryMissingFieldGetsItsOwnWarning();
-            AKeyChangesWhileTheFileIsMissing();
+            TheLastKnownKeySurvivesMissingAudioAndRestart();
+            InvalidHistoryIsPreserved();
         }
 
         private static void AWholeScorecardReadsAndSaysNothing()
@@ -85,24 +88,62 @@ namespace AS2.ModApi.Tests
             True("but every other field still reads", r.NumJumps == 4 && r.Score == 500);
         }
 
-        // ---- SongInfo.Key, issue #90 -------------------------------------------------------------
-        //
-        // Key used to be documented as stable, with the fallback to Path letting a song whose file
-        // has gone missing "group with itself". It does not: the game leaves the identifier null for
-        // a file that is not there, so the same song is keyed one way while its file is present and
-        // another while it is not. This pins the behaviour the corrected doc describes, so a change
-        // to it is a decision rather than an accident.
-
-        private static void AKeyChangesWhileTheFileIsMissing()
+        private static void TheLastKnownKeySurvivesMissingAudioAndRestart()
         {
-            const string Where = @"E:\Music\song.mp3";
+            const string path = @"E:\Music\song.mp3";
+            string historyFile = Path.Combine(Path.GetTempPath(), "as2-song-history-" + Guid.NewGuid() + ".tsv");
+            SongKeyHistory original = ScorecardReader.SongKeys;
+            try
+            {
+                ScorecardReader.SongKeys = new SongKeyHistory(() => historyFile);
+                var song = new Song { Path = path };
+                Same("issue #90: an unseen path has a usable fallback", ScorecardReader.Describe(song).Key, path);
 
-            SongInfo present = ScorecardReader.Describe(new Song { Name = "Song", Path = Where, identifier = "d41d8cd9" });
-            SongInfo missing = ScorecardReader.Describe(new Song { Name = "Song", Path = Where, identifier = null });
+                song.identifier = "first";
+                Same("issue #90: the game identifier takes precedence", ScorecardReader.Describe(song).Key, "first");
+                song.identifier = null;
+                SongInfo missing = ScorecardReader.Describe(song);
+                Same("issue #90: a missing file keeps its known key in this session", missing.Key, "first");
+                Null("issue #90: Identifier still reports what the game supplied", missing.Identifier);
 
-            Same("issue #90: a song whose file is there is keyed by its identifier", present.Key, "d41d8cd9");
-            Same("issue #90: the same song with its file missing is keyed by its path", missing.Key, Where);
-            Null("and a song the framework knows nothing about has no key", default(SongInfo).Key);
+                ScorecardReader.SongKeys = new SongKeyHistory(() => historyFile);
+                Same("issue #90: a missing file keeps its key across a restart", ScorecardReader.Describe(song).Key, "first");
+
+                song.identifier = "replacement";
+                Same("issue #90: a replacement song at the same path gets its own key",
+                     ScorecardReader.Describe(song).Key, "replacement");
+                ScorecardReader.SongKeys = new SongKeyHistory(() => historyFile);
+                Same("issue #90: the replacement identifier survives a restart",
+                     ScorecardReader.Describe(new Song { Path = path }).Key, "replacement");
+                var video = new Song { Path = "youtube:abc", identifier = "stream-id" };
+                Same("issue #90: a stream's own identifier still works", ScorecardReader.Describe(video).Key, "stream-id");
+                video.identifier = null;
+                Same("issue #90: streams use the existing pseudo-path fallback", ScorecardReader.Describe(video).Key, video.Path);
+                Null("an empty song still has no key", default(SongInfo).Key);
+            }
+            finally
+            {
+                ScorecardReader.SongKeys = original;
+                File.Delete(historyFile);
+                File.Delete(historyFile + ".prev");
+                File.Delete(historyFile + ".tmp");
+            }
+        }
+
+        private static void InvalidHistoryIsPreserved()
+        {
+            string historyFile = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(historyFile, "unrecognized history");
+                var history = new SongKeyHistory(() => historyFile);
+                history.Resolve("track.mp3", "session-key");
+                Same("issue #90: session history still works if the disk history cannot be parsed",
+                     history.Resolve("track.mp3", null), "session-key");
+                Same("issue #90: recording a song does not overwrite unreadable history",
+                     File.ReadAllText(historyFile), "unrecognized history");
+            }
+            finally { File.Delete(historyFile); }
         }
 
         private static void EveryMissingFieldGetsItsOwnWarning()

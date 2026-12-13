@@ -30,7 +30,8 @@ namespace AS2.ModApi.Tests
             "ModeSelect.OnListItemSelected",
             "Settings.OnEnable",
             "Settings.OnDisable",
-            "LuaSandbox.NewLua"
+            "LuaSandbox.NewLua",
+            "GUIUtility.BeginGUI"
         };
 
         internal static void Run()

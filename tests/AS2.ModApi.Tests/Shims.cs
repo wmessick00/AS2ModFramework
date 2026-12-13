@@ -225,6 +225,11 @@ internal sealed class Artist
 
 namespace UnityEngine
 {
+    internal static class GUIUtility
+    {
+        internal static void BeginGUI(int skinMode, int instanceId, int useGUILayout) { }
+    }
+
     /// <summary>
     /// The one Unity type that reaches a mod, and the only reason it can: it is a value type, so a
     /// subscriber to TrafficCollected gets a copy and can write nothing back through it.
@@ -303,7 +308,7 @@ namespace HarmonyLib
             if (Hidden.Contains(name)) return null;
 
             foreach (Type t in Assembly.GetExecutingAssembly().GetTypes())
-                if (t.Name == name) return t;
+                if (t.FullName == name || t.Name == name) return t;
 
             return null;
         }
