@@ -12,7 +12,8 @@ namespace AS2.ModApi
     // patching throws during PatchAll and takes the whole API down with it
     // This way a moved member costs exactly one event, logs a warning naming it, and leaves the
     // rest working
-    // Every signature here was read off a live runtime dump, not guessed. See AS2.Probe
+    // The game signatures are recorded in the runtime probe dump. BeginGUI is declared in the
+    // shipped UnityEngine.IMGUIModule assembly.
     internal static class Patches
     {
         internal static void ApplyAll(Harmony harmony)
@@ -25,6 +26,13 @@ namespace AS2.ModApi
 
             WireLuaFactory(harmony);
             WireSettingsDialog(harmony);
+
+            // Unity calls this managed entry point before each OnGUI, even when two behaviours
+            // receive the same event. The postfix only advances our scroll bookkeeping.
+            Type gui = AccessTools.TypeByName("UnityEngine.GUIUtility");
+            if (gui != null)
+                Patch(harmony, gui, "BeginGUI", new[] { typeof(int), typeof(int), typeof(int) },
+                      nameof(GuiInvocationStarted));
         }
 
         /// <summary>
@@ -82,8 +90,7 @@ namespace AS2.ModApi
         // back the base's method. That gets patched, the postfix runs for every subclass of it, and
         // SettingsDialogToggled fires whenever any menu opens -- the opposite of one event and one
         // warning. A hook found only on a base type is a hook this build does not have
-        // Every target here is declared on the type named, checked against the shipped
-        // Assembly-CSharp
+        // Every target here is declared on the type named in the shipped assemblies.
         private static void Patch(Harmony harmony, Type target, string method, Type[] parameters, string postfixName)
         {
             try
@@ -120,6 +127,7 @@ namespace AS2.ModApi
 
         private static void SettingsDialogEnabled() { AS2Events.RaiseSettingsDialog(true); }
         private static void SettingsDialogDisabled() { AS2Events.RaiseSettingsDialog(false); }
+        private static void GuiInvocationStarted() { GuiEvents.Shared.BeginInvocation(); }
 
         /// <summary>__0 is the 'name' argument, __result the new state</summary>
         // Indexed injection rather than __args, which HarmonyX has carried since 2.8.0

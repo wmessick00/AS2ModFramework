@@ -102,6 +102,7 @@
     <Compile Include="..\..\src\AS2.ModApi\SubscriberFaults.cs" Link="Production\SubscriberFaults.cs" />
     <Compile Include="..\..\src\AS2.ModApi\RideResult.cs"      Link="Production\RideResult.cs" />
     <Compile Include="..\..\src\AS2.ModApi\SongInfo.cs"        Link="Production\SongInfo.cs" />
+    <Compile Include="..\..\src\AS2.ModApi\SongKeyHistory.cs"  Link="Production\SongKeyHistory.cs" />
 
     <!-- The assertions and the pass/fail summary, shared with tests\AS2.Bootstrap.Tests. -->
     <Compile Include="..\Check.cs" Link="Check.cs" />

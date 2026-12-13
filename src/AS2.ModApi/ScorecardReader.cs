@@ -16,9 +16,11 @@ namespace AS2.ModApi
     //   -on a miss it computes an MD5 over the whole audio file, on the game thread, inside a
     //    Messenger broadcast with no exception handler
     // So this reads the identifier field as the game left it, and lets <see cref="SongInfo.Key"/>
-    // fall back to the path when it is null
+    // use the last identifier seen for that path when the field is empty
     internal static class ScorecardReader
     {
+        internal static SongKeyHistory SongKeys { get; set; }
+
         private static bool _resolved;
         private static bool _usable;
 
@@ -67,8 +69,20 @@ namespace AS2.ModApi
                 bool isYouTube = !Str.IsBlank(path)
                                  && path.StartsWith("youtube:", StringComparison.OrdinalIgnoreCase);
 
-                return new SongInfo(song.Name, artist, path, song.identifier,
-                                    song.DurationSeconds, isYouTube);
+                string identifier = song.identifier;
+                string rememberedKey = null;
+                SongKeyHistory keys = SongKeys;
+                if (keys != null && !isYouTube && !Str.IsBlank(path))
+                {
+                    try { rememberedKey = keys.Resolve(path, identifier); }
+                    catch (Exception e)
+                    {
+                        ModApiPlugin.Log.LogWarning("Could not use song key history: " + e.Message);
+                    }
+                }
+
+                return new SongInfo(song.Name, artist, path, identifier,
+                                    song.DurationSeconds, isYouTube, rememberedKey);
             }
             catch (Exception e)
             {

@@ -97,59 +97,13 @@ namespace AS2.ModApi
             AS2Ui.Fill(AS2Ui.FullScreen, AS2Ui.Backdrop);
             AS2Ui.Panel(dialog);
 
-            // Every rect below comes from AS2Ui rather than from numbers of its own. The hub is the
-            // framework's own panel, so it is also the working example a mod is entitled to copy:
-            // anything it had to measure for itself would be a number the next mod has to measure
-            // again, which is the whole reason these live in AS2Ui.
+            // Use the shared panel geometry and measure each card from its registered text.
             float headerH = AS2Ui.Header(dialog, "Mod Menu",
                                          entries.Length + " installed mod" + (entries.Length == 1 ? "" : "s"));
 
             Rect body = AS2Ui.BodyRect(dialog, headerH, AS2Ui.FooterHeight);
 
-            // Sized from what the two faces actually measure rather than from fixed offsets, so the
-            // description cannot land on top of the title when the fonts do not scale exactly with
-            // the row -- which is what a font size rounded to whole pixels guarantees at some point.
-            // Not RowPitch: an entry is a two-line card, not a settings row.
-            // Through LineHeightOf, not off the properties. Header above returns its measured
-            // height whether or not it could draw, so reaching this line proves nothing about the
-            // styles -- and BuildStyles assigns Label before Title and Title before Dim, so a build
-            // that threw partway leaves Header's own guard satisfied and Dim still null.
-            float titleH = AS2Ui.LineHeightOf(AS2Ui.Label, 34f * u);
-            float descH = AS2Ui.LineHeightOf(AS2Ui.Dim, 26f * u);
-            float gap = 6f * u;
-
-            float rowH = Mathf.Max(108f * u, titleH + gap + descH + 40f * u);
-            Rect content = AS2Ui.BeginScroll(body, ref _scroll, entries.Length * rowH);
-
-            for (int i = 0; i < entries.Length; i++)
-            {
-                ModMenuEntry entry = entries[i];
-                var row = new Rect(0f, i * rowH, content.width, rowH - 12f * u);
-
-                if (AS2Ui.Button(row, ""))
-                {
-                    Close();
-                    try { entry.Open(); }
-                    catch (Exception e) { ModApiPlugin.Log.LogError("Mod Menu entry '" + entry.Title + "' threw on open: " + e); }
-                }
-
-                bool described = !Str.IsBlank(entry.Description);
-                float blockH = described ? titleH + gap + descH : titleH;
-                float textX = row.x + 24f * u;
-                float textW = row.width - 48f * u;
-                float y = row.y + (row.height - blockH) * 0.5f;
-
-                // Skipped rather than drawn with a null style, because GUI.Label throws on one.
-                // The row under it is already drawn and already clickable, so a frame of unlabelled
-                // rows is the whole cost of EnsureStyles retrying next frame -- which is what it is
-                // written to do, and what the guards in AS2Ui's own drawing methods assume.
-                if (AS2Ui.Label != null)
-                    GUI.Label(new Rect(textX, y, textW, titleH), entry.Title, AS2Ui.Label);
-                if (described && AS2Ui.Dim != null)
-                    GUI.Label(new Rect(textX, y + titleH + gap, textW, descH), entry.Description, AS2Ui.Dim);
-            }
-
-            AS2Ui.EndScroll(ref _scroll);
+            DrawEntries(body, entries, u);
 
             if (AS2Ui.Button(AS2Ui.FooterButtonRect(dialog, 200f, true), "Close"))
                 Close();
@@ -160,6 +114,64 @@ namespace AS2.ModApi
                 Close();
                 e2.Use();
             }
+        }
+
+        private struct EntryHeight
+        {
+            internal float Title;
+            internal float Description;
+        }
+
+        private static EntryHeight[] _entryHeights = new EntryHeight[0];
+
+        private static void DrawEntries(Rect body, ModMenuEntry[] entries, float unit)
+        {
+            float paddingX = 24f * unit;
+            float paddingY = 16f * unit;
+            float lineGap = 6f * unit;
+            float rowGap = 12f * unit;
+            float textWidth = Mathf.Max(0f, AS2Ui.ScrollRowsWidth(body) - 2f * paddingX);
+            if (_entryHeights.Length < entries.Length) _entryHeights = new EntryHeight[entries.Length];
+
+            float contentHeight = 0f;
+            for (int i = 0; i < entries.Length; i++)
+            {
+                float title = Mathf.Ceil(AS2Ui.TextHeight(AS2Ui.LabelWrap, entries[i].Title, textWidth));
+                float description = Mathf.Ceil(AS2Ui.TextHeight(AS2Ui.DimWrap, entries[i].Description, textWidth));
+                _entryHeights[i] = new EntryHeight { Title = title, Description = description };
+                contentHeight += title + description + (description > 0f ? lineGap : 0f) + 2f * paddingY + rowGap;
+            }
+
+            Rect content = AS2Ui.BeginScroll(body, ref _scroll, Mathf.Max(0f, contentHeight - rowGap));
+            try
+            {
+                float y = 0f;
+                for (int i = 0; i < entries.Length; i++)
+                {
+                    ModMenuEntry entry = entries[i];
+                    EntryHeight height = _entryHeights[i];
+                    float gap = height.Description > 0f ? lineGap : 0f;
+                    float rowHeight = height.Title + height.Description + gap + 2f * paddingY;
+                    var row = new Rect(0f, y, content.width, rowHeight);
+
+                    if (AS2Ui.Button(row, ""))
+                    {
+                        Close();
+                        try { entry.Open(); }
+                        catch (Exception e) { ModApiPlugin.Log.LogError("Mod Menu entry '" + entry.Title + "' threw on open: " + e); }
+                    }
+
+                    float textY = y + paddingY;
+                    if (height.Title > 0f)
+                        GUI.Label(new Rect(paddingX, textY, textWidth, height.Title), entry.Title, AS2Ui.LabelWrap);
+                    if (height.Description > 0f)
+                        GUI.Label(new Rect(paddingX, textY + height.Title + gap, textWidth, height.Description),
+                                  entry.Description, AS2Ui.DimWrap);
+
+                    y += rowHeight + rowGap;
+                }
+            }
+            finally { AS2Ui.EndScroll(ref _scroll); }
         }
     }
 }

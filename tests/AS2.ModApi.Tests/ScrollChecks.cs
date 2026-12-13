@@ -41,6 +41,7 @@ namespace AS2.ModApi.Tests
             ALeakInTheLayoutPassIsNotNestingInTheRepaint();
             NestingInsideOneEventIsStillNesting();
             EachEventOfAFrameGetsItsOwnNumber();
+            TwoCallbacksSharingOneEventHaveSeparateTurns();
         }
 
         // ---- Regression: issue #38 ---------------------------------------------------------------
@@ -98,7 +99,7 @@ namespace AS2.ModApi.Tests
             turns.Begin(victim, 100);
             turns.Opened(true);
 
-            ScrollEnd end = turns.End(victim);
+            ScrollEnd end = turns.End(victim, 100);
 
             True("issue #38: and the view it was given is its own to close", end.Close);
             Null("issue #38: which is no misuse, so it warns about nothing", end.Warning);
@@ -120,8 +121,8 @@ namespace AS2.ModApi.Tests
                  (inner.Warning ?? "").Contains("NestingMod"));
 
             // The inner End closes the inner call, not the view the outer call opened.
-            False("closing the inner call does not close the outer view", turns.End(mod).Close);
-            True("which the outer End still closes", turns.End(mod).Close);
+            False("closing the inner call does not close the outer view", turns.End(mod, 100).Close);
+            True("which the outer End still closes", turns.End(mod, 100).Close);
         }
 
         private static void AViewLeftOpenAcrossAFrameIsDropped()
@@ -149,12 +150,12 @@ namespace AS2.ModApi.Tests
             turns.Begin(owner, 100);
             turns.Opened(true);
 
-            ScrollEnd wrong = turns.End(stray);
+            ScrollEnd wrong = turns.End(stray, 100);
 
             False("EndScroll from a mod that does not hold the view closes nothing", wrong.Close);
             True("and says which mod does hold it -- got " + Quote(wrong.Warning),
                  (wrong.Warning ?? "").Contains("OwnerMod"));
-            True("while the mod that holds it can still close it", turns.End(owner).Close);
+            True("while the mod that holds it can still close it", turns.End(owner, 100).Close);
         }
 
         private static void EndWithNothingOpenIsIgnored()
@@ -162,7 +163,7 @@ namespace AS2.ModApi.Tests
             var turns = new ScrollTurns();
             var mod = new Mod("EagerMod");
 
-            ScrollEnd end = turns.End(mod);
+            ScrollEnd end = turns.End(mod, 100);
 
             False("EndScroll with no view open closes nothing", end.Close);
             True("and names the mod that called it -- got " + Quote(end.Warning),
@@ -177,7 +178,7 @@ namespace AS2.ModApi.Tests
             turns.Begin(mod, 100);
             turns.Opened(false);   // GUI.BeginScrollView threw, so there is nothing to close
 
-            False("a scroll view that never opened is never closed", turns.End(mod).Close);
+            False("a scroll view that never opened is never closed", turns.End(mod, 100).Close);
         }
 
         private static void AnAssemblyCallerIsNamedByItsAssemblyName()
@@ -187,7 +188,7 @@ namespace AS2.ModApi.Tests
 
             // The real caller is always an assembly, and a name read off one has to survive the trip
             // into a warning. Any misuse will do to produce one.
-            ScrollEnd end = turns.End(self);
+            ScrollEnd end = turns.End(self, 100);
 
             True("an assembly caller is named by its assembly name -- got " + Quote(end.Warning),
                  (end.Warning ?? "").Contains(self.GetName().Name));
@@ -220,7 +221,7 @@ namespace AS2.ModApi.Tests
             True("issue #89: a view a mod leaked in the Layout pass does not refuse it one in the Repaint pass",
                  repaint.Open);
             True("issue #89: and the warning calls it a leak from an earlier event -- got " + Quote(repaint.Warning),
-                 (repaint.Warning ?? "").Contains("earlier IMGUI event"));
+                 (repaint.Warning ?? "").Contains("earlier OnGUI invocation"));
         }
 
         private static void NestingInsideOneEventIsStillNesting()
@@ -234,8 +235,8 @@ namespace AS2.ModApi.Tests
             ScrollBegin inner = turns.Begin(mod, events.Current(100, Repaint));
 
             False("issue #89: a second BeginScroll in the same event is still nesting, and still refused", inner.Open);
-            True("issue #89: and the warning names the other cause it could be -- got " + Quote(inner.Warning),
-                 (inner.Warning ?? "").Contains("returned without calling AS2Ui.EndScroll"));
+            True("issue #89: and the warning identifies the current invocation -- got " + Quote(inner.Warning),
+                 (inner.Warning ?? "").Contains("this OnGUI invocation"));
         }
 
         private static void EachEventOfAFrameGetsItsOwnNumber()
@@ -253,6 +254,29 @@ namespace AS2.ModApi.Tests
             True("issue #89: Layout, MouseMove, Layout and Repaint in one frame are four events",
                  layout != move && move != secondLayout && secondLayout != repaint && layout != secondLayout);
             True("issue #89: and the same event type in the next frame is a new event", nextFrame != repaint);
+        }
+
+        private static void TwoCallbacksSharingOneEventHaveSeparateTurns()
+        {
+            var turns = new ScrollTurns();
+            var events = new GuiEvents();
+            var mod = new Mod("SameAssembly");
+
+            events.BeginInvocation();
+            turns.Begin(mod, events.Current(100, Repaint));
+            turns.Opened(true);
+
+            events.BeginInvocation();
+            int second = events.Current(100, Repaint);
+            True("issue #89: a second OnGUI in the same event can open a view", turns.Begin(mod, second).Open);
+            turns.Opened(true);
+            False("issue #89: real nesting within the second callback is still refused",
+                  turns.Begin(mod, events.Current(100, Repaint)).Open);
+            False("issue #89: ending the nested call leaves the outer view open", turns.End(mod, second).Close);
+
+            events.BeginInvocation();
+            False("issue #89: EndScroll cannot pop a view from a previous callback",
+                  turns.End(mod, events.Current(100, Repaint)).Close);
         }
 
         /// <summary>A warning as it should read inside a failure message</summary>

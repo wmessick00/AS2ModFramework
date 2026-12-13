@@ -22,6 +22,9 @@ namespace AS2.ModApi.Tests
             ASliderDragReadsFromTheMiddleOfItsHandle();
             ADragOffTheEndOfTheTrackStaysInRange();
             AScrollDragBehavesTheSameWayOnTheOtherAxis();
+            AThumbGrabKeepsItsOffset();
+            AThumbShowsHowMuchOfTheListIsVisible();
+            WheelMovementScalesWithThePanel();
             ATrackWithNoLengthDoesNotProduceANaN();
         }
 
@@ -166,6 +169,42 @@ namespace AS2.ModApi.Tests
 
             True("dragging above the top holds at zero",
                  Near(AS2UiGeometry.ScrollAt(-9999f, trackY, thumb, travel, hidden), 0f));
+        }
+
+        private static void AThumbGrabKeepsItsOffset()
+        {
+            const float trackY = 50f, thumbY = 75f, thumbHeight = 40f, travel = 100f, hidden = 400f;
+            float grab = AS2UiGeometry.ScrollGrabOffset(thumbY + 4f, thumbY, thumbHeight);
+            True("pressing near the edge of the thumb does not move the list",
+                 Near(AS2UiGeometry.ScrollAtGrab(thumbY + 4f, trackY, grab, travel, hidden), 100f));
+            True("the first drag moves the thumb with the pointer",
+                 Near(AS2UiGeometry.ScrollAtGrab(thumbY + 14f, trackY, grab, travel, hidden), 140f));
+            True("clicking the track outside the thumb centres it under the pointer",
+                 Near(AS2UiGeometry.ScrollGrabOffset(130f, thumbY, thumbHeight), 20f));
+        }
+
+        private static void AThumbShowsHowMuchOfTheListIsVisible()
+        {
+            True("the thumb fills half the track when half the content is visible",
+                 Near(AS2UiGeometry.ScrollThumbHeight(200f, 400f, 18f), 100f));
+            True("the thumb remains grabbable on very long lists",
+                 Near(AS2UiGeometry.ScrollThumbHeight(200f, 20000f, 18f), 18f));
+            True("a short track still leaves the thumb room to move",
+                 Near(AS2UiGeometry.ScrollThumbHeight(10f, 15f, 18f), 9f));
+        }
+
+        private static void WheelMovementScalesWithThePanel()
+        {
+            float full = AS2UiGeometry.ScrollByWheel(0f, 1f, 1f, 500f);
+            float half = AS2UiGeometry.ScrollByWheel(0f, 1f, 0.5f, 500f);
+            True("one wheel unit moves farther than the native fixed multiplier", full > 20f);
+            True("one wheel unit moves the same fraction of a row at both resolutions", Near(full, half * 2f));
+            True("fractional wheel input moves on the first event",
+                 Near(AS2UiGeometry.ScrollByWheel(0f, 0.125f, 1f, 500f), full * 0.125f));
+            True("wheel input clamps at the end of the list",
+                 Near(AS2UiGeometry.ScrollByWheel(490f, 1f, 1f, 500f), 500f));
+            True("reverse wheel input clamps at the start of the list",
+                 Near(AS2UiGeometry.ScrollByWheel(10f, -1f, 1f, 500f), 0f));
         }
 
         /// <summary>

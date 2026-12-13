@@ -111,7 +111,31 @@ namespace AS2.ModApi
         public static float ScrollAt(float mouseY, float trackY, float thumbSize, float travel,
                                      float hidden)
         {
-            return Clamp01((mouseY - trackY - thumbSize * 0.5f) / travel) * hidden;
+            return ScrollAtGrab(mouseY, trackY, thumbSize * 0.5f, travel, hidden);
+        }
+
+        internal static float ScrollAtGrab(float mouseY, float trackY, float grabOffset, float travel, float hidden)
+        {
+            return Clamp01((mouseY - trackY - grabOffset) / travel) * hidden;
+        }
+
+        internal static float ScrollGrabOffset(float mouseY, float thumbY, float thumbHeight)
+        {
+            float offset = mouseY - thumbY;
+            return offset >= 0f && offset <= thumbHeight ? offset : thumbHeight * 0.5f;
+        }
+
+        internal static float ScrollThumbHeight(float viewportHeight, float contentHeight, float minimumHeight)
+        {
+            float proportional = viewportHeight * (viewportHeight / contentHeight);
+            return Math.Min(Math.Max(0f, viewportHeight - 1f), Math.Max(minimumHeight, proportional));
+        }
+
+        internal static float ScrollByWheel(float scrollY, float deltaY, float unit, float hidden)
+        {
+            // Preserve fractional input from touchpads and high-resolution wheels.
+            float pixelsPerUnit = Math.Max(20f, RowPitch * unit * 0.75f);
+            return Math.Max(0f, Math.Min(hidden, scrollY + deltaY * pixelsPerUnit));
         }
 
         /// <summary>Mathf.Clamp01, without Mathf</summary>

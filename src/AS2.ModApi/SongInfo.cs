@@ -37,7 +37,7 @@ namespace AS2.ModApi
         public bool IsYouTube { get; }
 
         internal SongInfo(string title, string artist, string path, string identifier,
-                          float durationSeconds, bool isYouTube)
+                          float durationSeconds, bool isYouTube, string rememberedKey)
         {
             Title = title;
             Artist = artist;
@@ -45,34 +45,22 @@ namespace AS2.ModApi
             Identifier = identifier;
             DurationSeconds = durationSeconds;
             IsYouTube = isYouTube;
+            Key = !string.IsNullOrEmpty(identifier) ? identifier
+                : !string.IsNullOrEmpty(rememberedKey) ? rememberedKey
+                : !string.IsNullOrEmpty(path) ? path : null;
         }
 
         /// <summary>
-        /// The best key the framework has for storing data about this song right now:
-        /// <see cref="Identifier"/> when there is one, else <see cref="Path"/>, else null.
+        /// The current <see cref="Identifier"/>, the last identifier seen for this local path,
+        /// or <see cref="Path"/> when neither identifier is available.
         ///
-        /// Not stable across the file coming and going. While the file is missing -- an unplugged
-        /// drive, a share that is down -- the key is the path, and every record made while it was
-        /// there is under the identifier. A mod that keys on this sees those records vanish until
-        /// the file comes back, and anything written meanwhile is split across the two keys. Note
-        /// the path beside each record if the two have to be joined again.
+        /// A song first seen without an identifier uses its path until the game reports an
+        /// identifier. Keep the path alongside saved records if you need to join those records.
+        /// A new identifier reported for the same path takes precedence over the remembered one.
         ///
-        /// Null only when the framework knows nothing about the song at all, which a caller should
-        /// treat as "do not record this ride".
+        /// Null when both the identifier and path are unavailable.
         /// </summary>
-        // #90. This used to say the fallback lets a song whose file has gone missing group with
-        // itself, which holds only among rides recorded after it went missing
-        // Kept as a doc fix rather than a stored path-to-identifier map: that would be a data file
-        // the framework owns, and AS2-MusicFolders already joins the two keys by path (its #43)
-        public string Key
-        {
-            get
-            {
-                if (!string.IsNullOrEmpty(Identifier)) return Identifier;
-                if (!string.IsNullOrEmpty(Path)) return Path;
-                return null;
-            }
-        }
+        public string Key { get; }
 
         /// <summary>"Artist - Title", or whichever half exists, or the path</summary>
         public string Display
