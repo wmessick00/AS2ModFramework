@@ -37,6 +37,8 @@ namespace AS2.ModApi.Tests
                 AStaleBackupIsSetAsideNotDeleted();
                 ABackupThatCannotBePutBackIsUnreadableNotAbsent();
                 APreviousCopyAloneIsLeftAlone();
+                ASupersededBackupDoesNotUndoAReset();
+                ASupersededBackupDoesNotUndoQuarantine();
             }
             finally
             {
@@ -359,6 +361,8 @@ namespace AS2.ModApi.Tests
             using (new FileStream(p + ".bak", FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 answered = AS2Store.TryRead(p, out contents);
+                if (!answered)
+                    False("a write cannot proceed while recovery is blocked", AS2Store.WriteAtomic(p, "next"));
             }
 
             if (answered && contents == "the player's data")
@@ -371,6 +375,8 @@ namespace AS2.ModApi.Tests
             False("issue #91: a .bak that cannot be put back makes the read unreadable, not absent", answered);
             True("issue #91: and the log says where the data is", ModApiPlugin.Log.Mentions("Rename it to cut-off-held.json"));
             Same("issue #91: which is still there", File.ReadAllText(p + ".bak"), "the player's data");
+            True("issue #100: a blocked write preserves the temporary file needed to retry recovery",
+                 File.Exists(p + ".tmp"));
         }
 
         /// <summary>A .prev with no real file is what a player deleting the file to reset a mod leaves</summary>
@@ -385,6 +391,48 @@ namespace AS2.ModApi.Tests
             True("a file the player deleted is absent, even with a .prev beside it", AS2Store.TryRead(p, out contents));
             Null("so the mod starts empty, as the player asked", contents);
             True("and the .prev is left where it was", File.Exists(p + ".prev"));
+        }
+
+        private static void LeaveASupersededBackup(string path)
+        {
+            AS2Store.WriteAtomic(path, "older");
+            WithReplaceBlocked(path, delegate
+            {
+                ModApiPlugin.Log.Clear();
+                True("issue #100: the fallback installs the newer file", AS2Store.WriteAtomic(path, "newer"));
+                True("issue #100: the write used the fallback", ModApiPlugin.Log.Mentions("falling back to a rename"));
+            });
+
+            // Reproduce the state if the fallback cannot rename or delete its superseded copy.
+            File.WriteAllText(path + ".bak", "older");
+            False("issue #100: a completed swap consumed the temporary file", File.Exists(path + ".tmp"));
+        }
+
+        private static void ASupersededBackupDoesNotUndoAReset()
+        {
+            string path = Path_("reset-with-superseded-backup.json");
+            LeaveASupersededBackup(path);
+            File.Delete(path);
+
+            ModApiPlugin.Log.Clear();
+            string contents;
+            True("issue #100: a player reset leaves the live file absent", AS2Store.TryRead(path, out contents));
+            Null("issue #100: reading after a reset does not restore the older copy", contents);
+            False("issue #100: the reset is not reported as recovery", ModApiPlugin.Log.Mentions("Restored"));
+            True("issue #100: the first save after a reset succeeds", AS2Store.WriteAtomic(path, "fresh"));
+            Same("issue #100: the fresh save is readable", AS2Store.Read(path), "fresh");
+            False("issue #100: the older copy never became the previous live file", File.Exists(path + ".prev"));
+        }
+
+        private static void ASupersededBackupDoesNotUndoQuarantine()
+        {
+            string path = Path_("quarantine-with-superseded-backup.json");
+            LeaveASupersededBackup(path);
+            string quarantined = AS2Store.Quarantine(path);
+
+            True("issue #100: quarantine keeps the latest copy", quarantined != null && File.ReadAllText(quarantined) == "newer");
+            Null("issue #100: a read after quarantine remains empty", AS2Store.Read(path));
+            True("issue #100: the superseded copy stays available for manual recovery", File.Exists(path + ".bak"));
         }
 
         /// <summary>

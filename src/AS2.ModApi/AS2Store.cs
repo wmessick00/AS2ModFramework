@@ -148,29 +148,43 @@ namespace AS2.ModApi
                 // the same .tmp. See PadlockFor.
                 lock (PadlockFor(path))
                 {
-                    return WriteLocked(path, temp, previous, contents);
+                    bool keepTemp = true;
+                    try { return WriteLocked(path, temp, previous, contents, ref keepTemp); }
+                    catch
+                    {
+                        // An unresolved swap still needs its .tmp as evidence for the next read.
+                        if (!keepTemp)
+                        {
+                            try { File.Delete(temp); } catch { /* best-effort cleanup */ }
+                        }
+                        throw;
+                    }
                 }
             }
             catch (Exception e)
             {
                 ModApiPlugin.Log.LogError("Could not write " + path + ": " + e);
-                try { if (File.Exists(temp)) File.Delete(temp); } catch { /* nothing left to try */ }
                 return false;
             }
         }
 
         /// <summary>The write itself, with the path's padlock already held</summary>
-        // Split out so the lock is one statement rather than a brace around the whole body, and so
-        // the failure path above stays the single place a failed write is reported
-        private static bool WriteLocked(string path, string temp, string previous, string contents)
+        private static bool WriteLocked(string path, string temp, string previous, string contents, ref bool keepTemp)
         {
             string directory = Path.GetDirectoryName(path);
             if (!Str.IsBlank(directory) && !Directory.Exists(directory)) Directory.CreateDirectory(directory);
 
-            // Before anything else. A mod that saves without reading first would otherwise take the
-            // "no file" branch below and leave the player's data in .bak for a later fallback to find.
             RecoverInterruptedSwap(path);
 
+            // Set aside an older .bak before creating a new .tmp. Otherwise a crash during an
+            // unrelated save could pair the stale backup with the new temp and revive old data.
+            string backup = path + ".bak";
+            string stale = SetAside(backup, path);
+            if (stale != null)
+                ModApiPlugin.Log.LogWarning("Found " + backup + " left over from an earlier save, and kept it as "
+                                            + stale + " in case it is the only copy of that data.");
+
+            keepTemp = false;
             File.WriteAllText(temp, contents ?? string.Empty);
 
             if (!File.Exists(path))
@@ -191,7 +205,7 @@ namespace AS2.ModApi
                     "Atomic replace of " + path + " failed, falling back to a rename: "
                     + replaceFailed.Message);
 
-                return RenameIntoPlace(path, temp, previous);
+                return RenameIntoPlace(path, temp, backup, previous, ref keepTemp);
             }
         }
 
@@ -210,9 +224,8 @@ namespace AS2.ModApi
         // makes File.Replace fail, so a fallback needing the same name inherits the failure it is
         // here to answer
         // A stale read-only copy, or a backup tool holding it open, took out both paths at once
-        // .bak is this method's own working name, written by nothing else, and it exists only
-        // between the two renames below -- unless the process dies between them, which
-        // <see cref="RecoverInterruptedSwap"/> answers
+        // Both .bak and .tmp remain between the two renames. The second rename consumes .tmp,
+        // leaving any .bak that housekeeping could not move or delete as a superseded copy.
         //
         // After the swap .bak becomes .prev, so a fallback write leaves the same two files a
         // File.Replace write leaves
@@ -220,20 +233,8 @@ namespace AS2.ModApi
         // and nothing past this point may risk them to tidy a backup
         //
         // Throws on failure, which the caller logs. Returns true only once the swap is done
-        private static bool RenameIntoPlace(string path, string temp, string previous)
+        private static bool RenameIntoPlace(string path, string temp, string backup, string previous, ref bool keepTemp)
         {
-            string backup = path + ".bak";
-
-            // An earlier fallback that could not clean up leaves one of these, and so does a save
-            // that was cut off when RecoverInterruptedSwap could not put it back. This used to be
-            // deleted on the grounds that the real file is in place. After a crash that does not
-            // follow: the file in place may be an empty start, and the .bak the last copy of the
-            // player's data (#91). So it is set aside the way an unreadable file is, where the player
-            // can still find it. A throw here still costs nothing but the write.
-            string stale = SetAside(backup, path);
-            if (stale != null)
-                ModApiPlugin.Log.LogWarning("Found " + backup + " left over from an earlier save, and kept it as "
-                                            + stale + " in case it is the only copy of that data.");
             File.Move(path, backup);
 
             try
@@ -242,7 +243,7 @@ namespace AS2.ModApi
             }
             catch
             {
-                Restore(backup, path);
+                keepTemp = !Restore(backup, path);
                 throw;
             }
 
@@ -251,22 +252,14 @@ namespace AS2.ModApi
         }
 
         /// <summary>Puts the player's data back where a save that was cut off mid-swap left it</summary>
-        // #91. RenameIntoPlace moves the real file to .bak and then moves .tmp into its name. A
-        // process that dies between the two -- a crash, an Alt-F4, a power cut -- runs no Restore,
-        // so the real name is empty and the data is in .bak alone. Read answered "no file", every
-        // caller started empty, and the next fallback write deleted the .bak as a leftover
-        // .bak exists only between those two renames, or after a Restore that could not run and said
-        // so, so a .bak with no real file beside it is that state and nothing else
-        // .bak, not .tmp. The save never returned, so for the caller it did not happen, and a .tmp
-        // written just before a power cut may never have reached the disk
-        // .prev is left alone. A .prev with no real file is also what a player deleting the file to
-        // reset a mod leaves, and putting it back would undo the reset
-        // Throws when the move fails, so a read reports "could not read" rather than "no file", and a
-        // write does not go ahead over the top. The caller holds the path's padlock
+        // #91, #100. An interrupted swap leaves the old contents in .bak and the uncommitted
+        // write in .tmp. A lone .bak can be left after a successful swap, just like .prev.
+        // Restoring either lone backup would undo a reset or quarantine.
+        // A failed recovery leaves both files available for retry. The caller holds the padlock.
         private static void RecoverInterruptedSwap(string path)
         {
             string backup = path + ".bak";
-            if (File.Exists(path) || !File.Exists(backup)) return;
+            if (File.Exists(path) || !File.Exists(backup) || !File.Exists(path + ".tmp")) return;
 
             try
             {
@@ -289,11 +282,12 @@ namespace AS2.ModApi
         // hand, so the log line has to say so
         // That is the whole reason the old file moves rather than being deleted -- there is always
         // something left to name
-        private static void Restore(string backup, string path)
+        private static bool Restore(string backup, string path)
         {
             try
             {
-                if (!File.Exists(path) && File.Exists(backup)) File.Move(backup, path);
+                if (!File.Exists(path)) File.Move(backup, path);
+                return true;
             }
             catch (Exception e)
             {
@@ -301,6 +295,7 @@ namespace AS2.ModApi
                     "Could not put " + path + " back after the write failed: " + e.Message
                     + " The previous contents are safe as " + backup
                     + "; rename that file to " + Path.GetFileName(path) + " to get them back.");
+                return false;
             }
         }
 
