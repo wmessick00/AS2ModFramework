@@ -178,11 +178,38 @@ namespace AS2.Bootstrap
             BootLog.Info("Chained into the community patch preloader.");
         }
 
-        /// <summary>A type's static Main, public or not, or null -- including when the type is null.</summary>
-        private static MethodInfo FindMain(Type t)
+        /// <summary>A type's static entry-point Main, public or not, or null -- including when the type is null.</summary>
+        // #93. This used to be GetMethod("Main", ...), which throws AmbiguousMatchException on a type
+        // with two static Mains -- Main() beside Main(string[]) is ordinary -- and nothing in the
+        // scan caught it, so one such type ended the search. It also took any static Main, so a
+        // Main(int) helper on some other type in the patch's assembly was invoked with a string[]
+        // So only the two shapes an entry point has count, Main(string[]) first because it is the
+        // one the patch's own Program.Main has, and Main() second
+        // Never throws. A type salvaged from a partly loaded assembly can throw from GetMethods or
+        // GetParameters when a signature names a type that did not load, and one such type must
+        // cost itself, not the scan
+        internal static MethodInfo FindMain(Type t)
         {
             if (t == null) return null;
-            return t.GetMethod("Main", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+
+            try
+            {
+                MethodInfo bare = null;
+                foreach (MethodInfo m in t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+                {
+                    if (m.Name != "Main" || m.IsGenericMethodDefinition) continue;
+
+                    ParameterInfo[] p = m.GetParameters();
+                    if (p.Length == 1 && p[0].ParameterType == typeof(string[])) return m;
+                    if (p.Length == 0 && bare == null) bare = m;
+                }
+                return bare;
+            }
+            catch (Exception e)
+            {
+                BootLog.Warn("Skipped " + t.FullName + " looking for the patch preloader's Main: " + e.Message);
+                return null;
+            }
         }
 
         /// <summary>Every type in an assembly, keeping whatever loaded when some of it did not</summary>

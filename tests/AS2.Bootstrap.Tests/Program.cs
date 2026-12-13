@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using static AS2.Tests.Check;
 
@@ -47,6 +48,7 @@ namespace AS2.Bootstrap.Tests
                 WriteLinesTruncatesInBothDirections();
                 CommandLineTargetIsRecognised();
                 PartlyLoadedAssembliesAreSalvaged();
+                OnlyAnEntryPointMainIsChosen();
 
                 // The checks below drive the whole repair, which starts by asking whether doorstop
                 // was targeted on the command line. That reads this process's own command line, so a
@@ -112,6 +114,72 @@ namespace AS2.Bootstrap.Tests
             // rather than as an array of nulls that the caller then dereferences.
             True("Salvage of an all-null array is empty",
                  Bootstrap.Salvage(new Type[] { null, null }).Length == 0);
+        }
+
+        // ---- Regression: issue #93 ---------------------------------------------------------------
+        //
+        // The same scan, one step on. FindMain asked GetMethod for "Main", which throws
+        // AmbiguousMatchException on a type with two static Mains and takes any static Main it finds.
+        // One overloaded type ended the search with the same "could not chain" line #28 was about,
+        // and a Main(int) helper anywhere in the patch's assembly was handed a string[].
+        //
+        // The stand-ins are the shapes a type in that assembly could have. None of them is ever run.
+
+        private static class OverloadedMain
+        {
+            private static void Main() { }
+            private static void Main(string[] args) { }
+        }
+
+        private static class BareMain
+        {
+            private static void Main() { }
+        }
+
+        private static class ExitCodeMain
+        {
+            private static void Main(int code) { }
+        }
+
+        private static class OneArgumentMain
+        {
+            private static void Main(string arg) { }
+        }
+
+        private sealed class InstanceMain
+        {
+            private void Main(string[] args) { }
+        }
+
+        private static void OnlyAnEntryPointMainIsChosen()
+        {
+            MethodInfo overloaded = FindMainOrFail(typeof(OverloadedMain));
+            True("issue #93: FindMain picks Main(string[]) from a type that also has Main()",
+                 overloaded != null && overloaded.GetParameters().Length == 1);
+
+            MethodInfo bare = FindMainOrFail(typeof(BareMain));
+            True("issue #93: FindMain still takes a parameterless Main",
+                 bare != null && bare.GetParameters().Length == 0);
+
+            True("issue #93: FindMain passes over a Main(int), which is not an entry point",
+                 FindMainOrFail(typeof(ExitCodeMain)) == null);
+            True("issue #93: or a Main(string)", FindMainOrFail(typeof(OneArgumentMain)) == null);
+
+            True("issue #93: FindMain passes over an instance Main",
+                 FindMainOrFail(typeof(InstanceMain)) == null);
+
+            True("issue #93: FindMain tolerates a null type", FindMainOrFail(null) == null);
+        }
+
+        /// <summary>FindMain's answer, with a throw recorded as a failure of its own rather than of the run</summary>
+        private static MethodInfo FindMainOrFail(Type t)
+        {
+            try { return Bootstrap.FindMain(t); }
+            catch (Exception e)
+            {
+                Fail("issue #93: FindMain threw " + e.GetType().Name + " on " + (t == null ? "null" : t.Name));
+                return null;
+            }
         }
 
         // ---- Retarget ---------------------------------------------------------------------------
