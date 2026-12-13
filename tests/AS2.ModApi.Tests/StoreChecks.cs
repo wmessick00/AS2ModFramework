@@ -32,6 +32,11 @@ namespace AS2.ModApi.Tests
                 QuarantineKeepsOnlyTheMostRecentFew();
                 TryReadTellsAbsentFromUnreadable();
                 AFileHeldOpenIsUnreadableNotAbsent();
+                ACutOffSwapIsPutBackOnRead();
+                ASaveAfterACutOffSwapKeepsTheOldDataAsPrevious();
+                AStaleBackupIsSetAsideNotDeleted();
+                ABackupThatCannotBePutBackIsUnreadableNotAbsent();
+                APreviousCopyAloneIsLeftAlone();
             }
             finally
             {
@@ -249,6 +254,137 @@ namespace AS2.ModApi.Tests
         {
             using (new FileStream(p, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 return AS2Store.Read(p);
+        }
+
+        // ---- Regression: issue #91 -------------------------------------------------------------
+        //
+        // The fallback swap moves the real file to .bak and then moves .tmp into its name. A process
+        // that dies between the two leaves no real file, the old data in .bak and the new in .tmp.
+        // Read answered "no file", so the mod started empty, and the next fallback write deleted the
+        // .bak as a leftover. Nothing here can kill a process between two renames, so the checks build
+        // the state a death leaves and go from there.
+
+        /// <summary>The files a process that died inside RenameIntoPlace leaves behind</summary>
+        private static void LeaveACutOffSwap(string p, string saved, string cutOff)
+        {
+            AS2Store.WriteAtomic(p, saved);
+            File.Move(p, p + ".bak");
+            File.WriteAllText(p + ".tmp", cutOff);
+        }
+
+        /// <summary>Runs <paramref name="body"/> with File.Replace unable to run, so every write takes the fallback</summary>
+        // A folder where .prev should be, as TheFallbackSwapRunsWhenReplaceCannot explains
+        private static void WithReplaceBlocked(string p, Action body)
+        {
+            string previous = p + ".prev";
+            try { if (File.Exists(previous)) File.Delete(previous); } catch { }
+            Directory.CreateDirectory(previous);
+
+            try { body(); }
+            finally
+            {
+                try { Directory.Delete(previous, true); } catch { /* the fixture's own leftover */ }
+            }
+        }
+
+        private static void ACutOffSwapIsPutBackOnRead()
+        {
+            string p = Path_("cut-off.json");
+            LeaveACutOffSwap(p, "the player's data", "the save that was cut off");
+
+            ModApiPlugin.Log.Clear();
+            Same("issue #91: Read finds the player's data in the .bak a cut-off save left",
+                 AS2Store.Read(p), "the player's data");
+            True("issue #91: and puts it back under its own name", File.Exists(p) && !File.Exists(p + ".bak"));
+            True("issue #91: and says so", ModApiPlugin.Log.Mentions("Restored"));
+
+            // The issue's own sequence: two fallback writes after the recovery. The first used to
+            // leave the .bak beside a fresh file, and the second deleted it.
+            WithReplaceBlocked(p, delegate
+            {
+                ModApiPlugin.Log.Clear();
+                True("issue #91: a fallback write after the recovery succeeds",
+                     AS2Store.WriteAtomic(p, "the player's data, saved again"));
+                True("issue #91: a second one does too", AS2Store.WriteAtomic(p, "and once more"));
+                True("issue #91: and both really took the fallback", ModApiPlugin.Log.Mentions("falling back to a rename"));
+            });
+            Same("issue #91: so the file holds the last save", AS2Store.Read(p), "and once more");
+        }
+
+        /// <summary>A mod that saves before it reads, straight after the crash</summary>
+        private static void ASaveAfterACutOffSwapKeepsTheOldDataAsPrevious()
+        {
+            string p = Path_("cut-off-then-saved.json");
+            LeaveACutOffSwap(p, "the player's data", "the save that was cut off");
+
+            True("issue #91: a write straight after a cut-off save succeeds", AS2Store.WriteAtomic(p, "a fresh start"));
+            False("issue #91: and leaves no .bak for a later fallback to find", File.Exists(p + ".bak"));
+            True("issue #91: because the old data was put back first and became the .prev",
+                 File.Exists(p + ".prev") && File.ReadAllText(p + ".prev") == "the player's data");
+        }
+
+        /// <summary>A .bak beside a real file, which the fallback used to delete</summary>
+        private static void AStaleBackupIsSetAsideNotDeleted()
+        {
+            string p = Path_("stale-bak.json");
+            AS2Store.WriteAtomic(p, "current");
+            File.WriteAllText(p + ".bak", "an older copy nobody else has");
+
+            WithReplaceBlocked(p, delegate
+            {
+                ModApiPlugin.Log.Clear();
+                True("issue #91: a fallback write over a stale .bak succeeds", AS2Store.WriteAtomic(p, "next"));
+                True("issue #91: and says it kept the .bak", ModApiPlugin.Log.Mentions("left over from an earlier save"));
+            });
+
+            bool kept = false;
+            foreach (string f in Directory.GetFiles(_dir, "stale-bak.json.*.bad"))
+                if (File.ReadAllText(f) == "an older copy nobody else has") kept = true;
+
+            True("issue #91: the stale .bak is kept as a .bad copy rather than deleted", kept);
+            Same("issue #91: and the write still landed", AS2Store.Read(p), "next");
+        }
+
+        /// <summary>A .bak that cannot be put back is data the store cannot read, not an absent file</summary>
+        // Windows refuses to move a file another handle holds without delete sharing. Mono on Linux
+        // does not, so there the recovery succeeds and the check has nothing to show
+        private static void ABackupThatCannotBePutBackIsUnreadableNotAbsent()
+        {
+            string p = Path_("cut-off-held.json");
+            LeaveACutOffSwap(p, "the player's data", "the save that was cut off");
+
+            bool answered;
+            string contents;
+            ModApiPlugin.Log.Clear();
+            using (new FileStream(p + ".bak", FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                answered = AS2Store.TryRead(p, out contents);
+            }
+
+            if (answered && contents == "the player's data")
+            {
+                Skip("A .bak held open was still moved here, so the failed recovery could not be shown. "
+                   + "Windows refuses that move, and CI runs there.");
+                return;
+            }
+
+            False("issue #91: a .bak that cannot be put back makes the read unreadable, not absent", answered);
+            True("issue #91: and the log says where the data is", ModApiPlugin.Log.Mentions("Rename it to cut-off-held.json"));
+            Same("issue #91: which is still there", File.ReadAllText(p + ".bak"), "the player's data");
+        }
+
+        /// <summary>A .prev with no real file is what a player deleting the file to reset a mod leaves</summary>
+        private static void APreviousCopyAloneIsLeftAlone()
+        {
+            string p = Path_("reset-by-hand.json");
+            AS2Store.WriteAtomic(p, "first");
+            AS2Store.WriteAtomic(p, "second");
+            File.Delete(p);
+
+            string contents;
+            True("a file the player deleted is absent, even with a .prev beside it", AS2Store.TryRead(p, out contents));
+            Null("so the mod starts empty, as the player asked", contents);
+            True("and the .prev is left where it was", File.Exists(p + ".prev"));
         }
 
         /// <summary>
