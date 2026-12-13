@@ -48,12 +48,22 @@ namespace AS2.ModApi
         }
 
         /// <summary>
-        /// The best available stable key for storing data about this song.
+        /// The best key the framework has for storing data about this song right now:
+        /// <see cref="Identifier"/> when there is one, else <see cref="Path"/>, else null.
         ///
-        /// Prefers <see cref="Identifier"/> and falls back to <see cref="Path"/>, so a song whose
-        /// file has gone missing still groups with itself. Null only when the framework knows
-        /// nothing about the song at all, which a caller should treat as "do not record this ride".
+        /// Not stable across the file coming and going. While the file is missing -- an unplugged
+        /// drive, a share that is down -- the key is the path, and every record made while it was
+        /// there is under the identifier. A mod that keys on this sees those records vanish until
+        /// the file comes back, and anything written meanwhile is split across the two keys. Note
+        /// the path beside each record if the two have to be joined again.
+        ///
+        /// Null only when the framework knows nothing about the song at all, which a caller should
+        /// treat as "do not record this ride".
         /// </summary>
+        // #90. This used to say the fallback lets a song whose file has gone missing group with
+        // itself, which holds only among rides recorded after it went missing
+        // Kept as a doc fix rather than a stored path-to-identifier map: that would be a data file
+        // the framework owns, and AS2-MusicFolders already joins the two keys by path (its #43)
         public string Key
         {
             get

@@ -49,6 +49,7 @@ namespace AS2.ModApi.Tests
             AWholeScorecardReadsAndSaysNothing();
             AMissingSongFieldIsNamedAndCostsOnlyTheSong();
             EveryMissingFieldGetsItsOwnWarning();
+            AKeyChangesWhileTheFileIsMissing();
         }
 
         private static void AWholeScorecardReadsAndSaysNothing()
@@ -82,6 +83,26 @@ namespace AS2.ModApi.Tests
             RideResult r = ScorecardReader.Read(500);
             Null("the ride then carries no song key", r.Song.Key);
             True("but every other field still reads", r.NumJumps == 4 && r.Score == 500);
+        }
+
+        // ---- SongInfo.Key, issue #90 -------------------------------------------------------------
+        //
+        // Key used to be documented as stable, with the fallback to Path letting a song whose file
+        // has gone missing "group with itself". It does not: the game leaves the identifier null for
+        // a file that is not there, so the same song is keyed one way while its file is present and
+        // another while it is not. This pins the behaviour the corrected doc describes, so a change
+        // to it is a decision rather than an accident.
+
+        private static void AKeyChangesWhileTheFileIsMissing()
+        {
+            const string Where = @"E:\Music\song.mp3";
+
+            SongInfo present = ScorecardReader.Describe(new Song { Name = "Song", Path = Where, identifier = "d41d8cd9" });
+            SongInfo missing = ScorecardReader.Describe(new Song { Name = "Song", Path = Where, identifier = null });
+
+            Same("issue #90: a song whose file is there is keyed by its identifier", present.Key, "d41d8cd9");
+            Same("issue #90: the same song with its file missing is keyed by its path", missing.Key, Where);
+            Null("and a song the framework knows nothing about has no key", default(SongInfo).Key);
         }
 
         private static void EveryMissingFieldGetsItsOwnWarning()
