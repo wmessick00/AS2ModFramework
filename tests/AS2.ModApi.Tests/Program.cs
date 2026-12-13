@@ -226,6 +226,57 @@ namespace AS2.ModApi.Tests
 
             DeviceNamesAreRefused();
             WildcardsAreRefusedWhateverThePlatformThinks();
+            TrailingDotsAndSpacesAreRefused();
+        }
+
+        // ---- Regression: issue #88 -------------------------------------------------------------
+
+        /// <summary>
+        /// Win32 drops a trailing dot or space before it opens a name, so "Foo." and "Foo" are one
+        /// file there and two under Proton. A guard that let both through let two keys share one
+        /// data file on Windows only.
+        /// </summary>
+        private static void TrailingDotsAndSpacesAreRefused()
+        {
+            TrailingDotsReallyAlias();
+
+            foreach (string bad in new[] { "a.", "a ", "nul. ", "settings.json.", "Foo ", "x. .", "..." })
+            {
+                ModApiPlugin.Log.Clear();
+                False("issue #88: HasFile refuses '" + bad + "', which Win32 would open as another name",
+                      TargetResolver.HasFile("skins/Plain", bad));
+                True("issue #88: and says it refused the name", ModApiPlugin.Log.Mentions("Refusing the file name"));
+            }
+
+            // Win32 keeps a leading space and an inner dot, so neither aliases anything and both are
+            // still plain names.
+            foreach (string ordinary in new[] { " leading.json", "a.b", "trailing-dash-", "x.json" })
+                True("issue #88: '" + ordinary + "' is still a plain file name", PathGuard.IsPlainFileName(ordinary));
+        }
+
+        /// <summary>The hazard itself, probed rather than assumed. Reports, and never fails</summary>
+        private static void TrailingDotsReallyAlias()
+        {
+            string real = Path.Combine(Abs("skins/Plain"), "alias.json");
+            string spelled = real + ".";
+
+            try
+            {
+                File.WriteAllText(spelled, "written through the dotted name");
+                bool aliased = File.Exists(real) && File.ReadAllText(real) == "written through the dotted name";
+                if (aliased) Pass("issue #88: a write to 'alias.json.' really lands in 'alias.json' here");
+                else Skip("The trailing-dot alias did not reproduce: this platform kept 'alias.json.' as a name "
+                        + "of its own. Windows strips the dot, so the guard still has to refuse it.");
+            }
+            catch (Exception e)
+            {
+                Skip("The trailing-dot probe could not write: " + e.GetType().Name + ". The guard refuses the name either way.");
+            }
+            finally
+            {
+                try { File.Delete(real); } catch { }
+                try { File.Delete(spelled); } catch { }
+            }
         }
 
 

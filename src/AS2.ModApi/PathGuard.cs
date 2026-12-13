@@ -61,13 +61,28 @@ namespace AS2.ModApi
         // for a well-formed path rather than for escaping one
         // The dot names need spelling out separately: they contain no invalid character at all
         // Nor do the device names, and those fail worse (see <see cref="IsDeviceName"/>)
+        // Nor does a name ending in a dot or a space (see <see cref="EndsInWhatWin32Strips"/>)
         internal static bool IsPlainFileName(string name)
         {
             if (Str.IsBlank(name)) return false;
             if (name == "." || name == "..") return false;
             if (name.IndexOf('/') >= 0 || name.IndexOf('\\') >= 0 || name.IndexOf(':') >= 0) return false;
             if (IsDeviceName(name)) return false;
+            if (EndsInWhatWin32Strips(name)) return false;
             return name.IndexOfAny(Disallowed) < 0;
+        }
+
+        /// <summary>Whether a name ends in a dot or a space, which Win32 drops before it opens anything</summary>
+        // #88. "settings.json." and "settings.json " open settings.json, and "Foo." opens Foo, so two
+        // keys a mod holds apart land on one file and one skin's settings overwrite another's
+        // Proton keeps the three names apart, so without this the guard answers differently by
+        // platform -- the same split #54 closed for the character list
+        // Leading spaces are kept: Win32 does not strip them, so " Foo" is its own file and refusing
+        // it would only break a mod whose data file already has that name
+        private static bool EndsInWhatWin32Strips(string name)
+        {
+            char last = name[name.Length - 1];
+            return last == '.' || last == ' ';
         }
 
         /// <summary>The device names that are a fixed word. The numbered ports are IsPortName's</summary>

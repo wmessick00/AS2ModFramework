@@ -362,7 +362,7 @@ namespace AS2.ModApi
             if (!PathGuard.IsPlainFileName(fileName))
             {
                 ModApiPlugin.Log.LogWarning("Refusing the file name '" + fileName + "': it must be a plain file name, "
-                                          + "not a path and not a Windows device name.");
+                                          + "not a path, not a Windows device name, and not ending in a dot or a space.");
                 return false;
             }
 
@@ -395,7 +395,7 @@ namespace AS2.ModApi
             if (!PathGuard.IsPlainFileName(fileName))
             {
                 ModApiPlugin.Log.LogWarning("Refusing the file name '" + fileName + "': it must be a plain file name, "
-                                          + "not a path and not a Windows device name.");
+                                          + "not a path, not a Windows device name, and not ending in a dot or a space.");
                 return null;
             }
 
@@ -444,7 +444,7 @@ namespace AS2.ModApi
             if (!PathGuard.IsPlainFileName(fileName))
             {
                 ModApiPlugin.Log.LogWarning("Refusing to enumerate targets for '" + fileName + "': it must be a plain "
-                                          + "file name, not a path and not a Windows device name.");
+                                          + "file name, not a path, not a Windows device name, and not ending in a dot or a space.");
                 return found;
             }
 
