@@ -13,6 +13,7 @@ namespace AS2.ModApi
     // broadcast, and the game's AddListener writes an unguarded Dictionary
     // Unsubscribing never detaches the framework from the game -- see MessengerBridge for why
     // Subscribers are isolated: one handler that throws is logged, and the others still run
+    // A handler that keeps throwing is logged in full once and counted after that (see SubscriberFaults)
     // The 26 events and what each one means: see the AS2GameEvents wiki page
 
     public static class AS2GameEvents
@@ -302,10 +303,20 @@ namespace AS2.ModApi
         internal static void RaiseTrafficCollected(int t, int lane, Vector3 at) { Raise(_trafficCollected, "TrafficCollected", t, lane, at); }
         internal static void RaiseTrafficMissed(int t, int lane, Vector3 at) { Raise(_trafficMissed, "TrafficMissed", t, lane, at); }
 
+        // Each subscriber is called inside its own try, so a mod that throws in a handler breaks only
+        // itself, and SubscriberFaults decides how much of that reaches the log (#94)
+        // The try is written out in each helper rather than shared through a Safe(Action) wrapper.
+        // A wrapper needs a closure over the arguments, and that is one allocation per subscriber per
+        // raise on the busiest paths here -- TrafficCollected fires once per block
+
         private static void Raise(Action subscribers, string name)
         {
             if (subscribers == null) return;
-            foreach (Action h in subscribers.GetInvocationList()) Safe(name, h);
+            foreach (Action h in subscribers.GetInvocationList())
+            {
+                try { h(); }
+                catch (Exception e) { SubscriberFaults.Report(name, h, e); }
+            }
         }
 
         private static void Raise<T>(Action<T> subscribers, string name, T arg)
@@ -313,8 +324,8 @@ namespace AS2.ModApi
             if (subscribers == null) return;
             foreach (Action<T> h in subscribers.GetInvocationList())
             {
-                Action<T> handler = h;
-                Safe(name, delegate { handler(arg); });
+                try { h(arg); }
+                catch (Exception e) { SubscriberFaults.Report(name, h, e); }
             }
         }
 
@@ -323,8 +334,8 @@ namespace AS2.ModApi
             if (subscribers == null) return;
             foreach (Action<T, U> h in subscribers.GetInvocationList())
             {
-                Action<T, U> handler = h;
-                Safe(name, delegate { handler(a, b); });
+                try { h(a, b); }
+                catch (Exception e) { SubscriberFaults.Report(name, h, e); }
             }
         }
 
@@ -333,16 +344,9 @@ namespace AS2.ModApi
             if (subscribers == null) return;
             foreach (Action<T, U, V> h in subscribers.GetInvocationList())
             {
-                Action<T, U, V> handler = h;
-                Safe(name, delegate { handler(a, b, c); });
+                try { h(a, b, c); }
+                catch (Exception e) { SubscriberFaults.Report(name, h, e); }
             }
-        }
-
-        /// <summary>Runs one subscriber. A mod that throws in a handler breaks only itself</summary>
-        private static void Safe(string name, Action body)
-        {
-            try { body(); }
-            catch (Exception e) { ModApiPlugin.Log.LogError("A subscriber to " + name + " threw: " + e); }
         }
     }
 }

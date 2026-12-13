@@ -54,6 +54,7 @@ namespace AS2.ModApi.Tests
             UiGeometryChecks.Run();
                 PatchChecks.Run();
                 ScorecardChecks.Run();
+                FaultChecks.Run();
             }
             catch (Exception e)
             {

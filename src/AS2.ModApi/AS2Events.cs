@@ -73,7 +73,7 @@ namespace AS2.ModApi
             Action<SelectorKind> subscribers = SelectorOpened;
             if (subscribers == null) return;
             foreach (Action<SelectorKind> h in subscribers.GetInvocationList())
-                Safe("SelectorOpened", delegate { h(kind); });
+                Safe("SelectorOpened", h, delegate { h(kind); });
         }
 
         internal static void RaiseSelectorClosed(SelectorKind kind)
@@ -83,7 +83,7 @@ namespace AS2.ModApi
             Action<SelectorKind> subscribers = SelectorClosed;
             if (subscribers == null) return;
             foreach (Action<SelectorKind> h in subscribers.GetInvocationList())
-                Safe("SelectorClosed", delegate { h(kind); });
+                Safe("SelectorClosed", h, delegate { h(kind); });
         }
 
         internal static void RaiseSelectionChanged(SelectorKind kind)
@@ -95,7 +95,7 @@ namespace AS2.ModApi
             Action<SelectorKind, string> subscribers = SelectionChanged;
             if (subscribers == null) return;
             foreach (Action<SelectorKind, string> h in subscribers.GetInvocationList())
-                Safe("SelectionChanged", delegate { h(kind, key); });
+                Safe("SelectionChanged", h, delegate { h(kind, key); });
         }
 
         internal static void RaiseLuaStateCreated(Lua lua, string kind)
@@ -103,7 +103,7 @@ namespace AS2.ModApi
             Action<Lua, string> subscribers = LuaStateCreated;
             if (lua == null || subscribers == null) return;
             foreach (Action<Lua, string> h in subscribers.GetInvocationList())
-                Safe("LuaStateCreated", delegate { h(lua, kind); });
+                Safe("LuaStateCreated", h, delegate { h(lua, kind); });
         }
 
         internal static void RaiseSettingsDialog(bool open)
@@ -111,7 +111,7 @@ namespace AS2.ModApi
             Action<bool> subscribers = SettingsDialogToggled;
             if (subscribers == null) return;
             foreach (Action<bool> h in subscribers.GetInvocationList())
-                Safe("SettingsDialogToggled", delegate { h(open); });
+                Safe("SettingsDialogToggled", h, delegate { h(open); });
         }
 
         /// <summary>Reads the game's own static selection state for one selector</summary>
@@ -144,10 +144,12 @@ namespace AS2.ModApi
         }
 
         /// <summary>Runs one subscriber. A mod that throws in a handler breaks only itself</summary>
-        private static void Safe(string name, Action body)
+        // The handler comes in beside the closure because the closure is a new delegate every raise,
+        // and SubscriberFaults counts repeats against the mod's own method (#94)
+        private static void Safe(string name, Delegate handler, Action body)
         {
             try { body(); }
-            catch (Exception e) { ModApiPlugin.Log.LogError("A subscriber to " + name + " threw: " + e); }
+            catch (Exception e) { SubscriberFaults.Report(name, handler, e); }
         }
     }
 }
