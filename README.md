@@ -11,7 +11,8 @@ two instead.
 
 **Documentation is on the [wiki][wiki].** Start at [Your First Plugin][wiki-first].
 
-> **Status:** working and in use. Not on Thunderstore or Nexus yet.
+> **Status:** working and in use. On Nexus Mods at [audiosurf2/mods/1][nexus], and installable
+> through Vortex with the [Audiosurf 2 extension][vortex-ext]. Not on Thunderstore.
 
 ## Requirements
 
@@ -25,10 +26,16 @@ BepInEx 6 is a different plugin API and will not work.
 
 ## Installing
 
-No .NET SDK, no build step, no PowerShell. Three steps.
+No .NET SDK, no build step, no PowerShell.
 
-**1. Download and verify.** Get `AS2ModFramework-<version>.zip` and its `.sha256` from the
-[latest release][rel]:
+**With Vortex,** install the [Audiosurf 2 extension][vortex-ext]. When Vortex sets the game up, it
+offers to download and install the framework from Nexus. Launch with Vortex's Play button, which
+passes the doorstop argument for you. Starting from Steam still needs the launch option in step 3.
+
+**By hand,** three steps.
+
+**1. Download and verify.** Get `AS2ModFramework-<version>.zip` from [Nexus][nexus] or the
+[latest release][rel]. The GitHub release also carries a `.sha256` for each zip:
 
 ```powershell
 Get-FileHash .\AS2ModFramework-<version>.zip -Algorithm SHA256
@@ -54,7 +61,7 @@ Installed this way the framework **adds two folders and modifies no game file**.
 Launch from Steam, then check `AS2ModLoader\bootstrap.log` ends with `Handed off to BepInEx` and
 `BepInEx\LogOutput.log` ends with `Chainloader startup complete`.
 
-The ini fallback, the split packages and uninstalling: [Installing][wiki-install].
+The Vortex steps, the ini fallback, the split packages and uninstalling: [Installing][wiki-install].
 
 ## What this framework does not touch
 
@@ -63,7 +70,8 @@ by review.
 
 **It cannot change what the game does.** Every Harmony patch is a *postfix*, applied through one
 helper that passes `null` for the prefix. No prefixes, no transpilers, no patch writes back to
-`__result`. Four types are patched, each listed in
+`__result`. Four game types are patched, plus Unity's `GUIUtility.BeginGUI` to keep count of
+`OnGUI` calls for the shared scroll view. Each one is listed in
 [`src/AS2.ModApi/Patches.cs`](src/AS2.ModApi/Patches.cs).
 
 **It reads the game and never writes to it.** `AS2.ModApi` broadcasts nothing on the game's event
@@ -96,13 +104,18 @@ dotnet build src/AS2.ModApi/AS2.ModApi.csproj -c Release
 The cold checks are the one part that builds without the game:
 
 ```
-dotnet run --project tests/AS2.ModApi.Tests       # 245 checks
-dotnet run --project tests/AS2.Bootstrap.Tests    # 68 checks
+dotnet run --project tests/AS2.ModApi.Tests       # 518 checks
+dotnet run --project tests/AS2.Bootstrap.Tests    # 74 checks
 ```
 
 Releases are built locally, never on CI — `AS2.ModApi` compile-references the game's own assemblies,
 which are not redistributable. [`tools/pack.ps1`](tools/pack.ps1) builds, verifies and archives;
 `-Publish` uploads. BepInEx is redistributed unmodified.
+
+Publishing the GitHub release starts
+[`publish-to-nexus.yml`](.github/workflows/publish-to-nexus.yml), which uploads the combined
+package to the Nexus file slot named in [`.github/nexus-targets.json`](.github/nexus-targets.json).
+The workflow only moves a zip that already exists, so nothing is built on CI.
 
 `-Publish` also decides the version. `ModApiPlugin.Version` is still the one place it lives, and
 still what BepInEx prints in `LogOutput.log`, but you no longer edit it: the script writes it,
@@ -138,8 +151,14 @@ checks this before it builds and refuses rather than releasing half of it.
 
 ## Contributing
 
-The [wiki][wiki] carries the guides — [Adding a Hook][wiki-hook] for a new event, and
-[Deploying and Logs][wiki-deploy] for the build and verify loop.
+The [wiki][wiki] is written for mod authors. The notes for working on the framework itself are in
+[`docs/`](docs):
+
+- [`docs/verification.md`](docs/verification.md) — the build, deploy and launch loop, and the cold
+  checks
+- [`docs/game-internals.md`](docs/game-internals.md) — the game types the framework hooks
+- [`docs/gotchas.md`](docs/gotchas.md) — patching style and net35 build traps
+- [`docs/distribution.md`](docs/distribution.md) — packaging and publishing
 
 The game is the harness. Verifying anything bound to Unity or BepInEx means running it.
 
@@ -157,8 +176,8 @@ bundled component.
 
 [rel]: https://github.com/wmessick00/AS2ModFramework/releases/latest
 [patch]: https://audiosurf2.info/download/windows
+[nexus]: https://www.nexusmods.com/audiosurf2/mods/1
+[vortex-ext]: https://www.nexusmods.com/site/mods/2315
 [wiki]: https://github.com/wmessick00/AS2ModFramework/wiki
 [wiki-install]: https://github.com/wmessick00/AS2ModFramework/wiki/Installing
 [wiki-first]: https://github.com/wmessick00/AS2ModFramework/wiki/Your-First-Plugin
-[wiki-deploy]: https://github.com/wmessick00/AS2ModFramework/wiki/Deploying-and-Logs
-[wiki-hook]: https://github.com/wmessick00/AS2ModFramework/wiki/Adding-a-Hook
