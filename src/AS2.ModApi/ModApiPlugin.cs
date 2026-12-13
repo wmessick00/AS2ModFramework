@@ -78,6 +78,7 @@ namespace AS2.ModApi
             int previousDepth = GUI.depth;
             try
             {
+                AS2Ui.NoteEvent();
                 AS2Ui.EnsureStyles();
                 GUI.depth = -900;
                 AS2ModMenu.Draw();

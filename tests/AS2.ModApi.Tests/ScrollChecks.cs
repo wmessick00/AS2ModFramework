@@ -8,8 +8,8 @@ namespace AS2.ModApi.Tests
     // The bookkeeping decides what one mod's mistake costs everybody else, which is the same class
     // of bug as #16 and #26 in ConcurrencyChecks.cs
     // The rules live in ScrollTurns rather than AS2Ui so they can be exercised here. AS2Ui is IMGUI
-    // end to end and needs Unity. The arbitration is arithmetic over a caller token and a frame
-    // number, and needs nothing
+    // end to end and needs Unity. The arbitration is arithmetic over a caller token and an event
+    // number, and needs nothing. GuiEvents, which numbers the events, is arithmetic too (#89)
     // Every check below was run against the unfixed shape -- one global depth counter, healed only
     // when the frame number moved on -- before it was trusted
     // The ones that already passed against it hold the behaviour the fix had to keep
@@ -37,6 +37,10 @@ namespace AS2.ModApi.Tests
             EndWithNothingOpenIsIgnored();
             AnOpenThatFailedIsNeverClosed();
             AnAssemblyCallerIsNamedByItsAssemblyName();
+
+            ALeakInTheLayoutPassIsNotNestingInTheRepaint();
+            NestingInsideOneEventIsStillNesting();
+            EachEventOfAFrameGetsItsOwnNumber();
         }
 
         // ---- Regression: issue #38 ---------------------------------------------------------------
@@ -187,6 +191,68 @@ namespace AS2.ModApi.Tests
 
             True("an assembly caller is named by its assembly name -- got " + Quote(end.Warning),
                  (end.Warning ?? "").Contains(self.GetName().Name));
+        }
+
+        // ---- Regression: issue #89 ---------------------------------------------------------------
+        //
+        // A turn was scoped to Time.frameCount, and Unity calls OnGUI several times a frame -- Layout,
+        // then Repaint, and more for input -- with the same frame number each time. A view a mod left
+        // open in the Layout pass therefore read as that mod nesting its lists in the Repaint pass,
+        // and its list drew unclipped. GuiEvents numbers events instead. The values are Unity's
+        // EventType numbers, which AS2Ui passes as rawType.
+
+        private const int Repaint = 7;
+        private const int Layout = 8;
+        private const int MouseMove = 2;
+
+        private static void ALeakInTheLayoutPassIsNotNestingInTheRepaint()
+        {
+            var turns = new ScrollTurns();
+            var events = new GuiEvents();
+            var mod = new Mod("LeakyMod");
+
+            turns.Begin(mod, events.Current(100, Layout));
+            turns.Opened(true);
+
+            // No End: the mod's OnGUI returned early in the Layout pass. Same frame, next event.
+            ScrollBegin repaint = turns.Begin(mod, events.Current(100, Repaint));
+
+            True("issue #89: a view a mod leaked in the Layout pass does not refuse it one in the Repaint pass",
+                 repaint.Open);
+            True("issue #89: and the warning calls it a leak from an earlier event -- got " + Quote(repaint.Warning),
+                 (repaint.Warning ?? "").Contains("earlier IMGUI event"));
+        }
+
+        private static void NestingInsideOneEventIsStillNesting()
+        {
+            var turns = new ScrollTurns();
+            var events = new GuiEvents();
+            var mod = new Mod("NestingMod");
+
+            turns.Begin(mod, events.Current(100, Repaint));
+            turns.Opened(true);
+            ScrollBegin inner = turns.Begin(mod, events.Current(100, Repaint));
+
+            False("issue #89: a second BeginScroll in the same event is still nesting, and still refused", inner.Open);
+            True("issue #89: and the warning names the other cause it could be -- got " + Quote(inner.Warning),
+                 (inner.Warning ?? "").Contains("returned without calling AS2Ui.EndScroll"));
+        }
+
+        private static void EachEventOfAFrameGetsItsOwnNumber()
+        {
+            var events = new GuiEvents();
+
+            int layout = events.Current(100, Layout);
+            int sameLayout = events.Current(100, Layout);
+            int move = events.Current(100, MouseMove);
+            int secondLayout = events.Current(100, Layout);
+            int repaint = events.Current(100, Repaint);
+            int nextFrame = events.Current(101, Repaint);
+
+            True("issue #89: two calls inside one event get one number", layout == sameLayout);
+            True("issue #89: Layout, MouseMove, Layout and Repaint in one frame are four events",
+                 layout != move && move != secondLayout && secondLayout != repaint && layout != secondLayout);
+            True("issue #89: and the same event type in the next frame is a new event", nextFrame != repaint);
         }
 
         /// <summary>A warning as it should read inside a failure message</summary>
