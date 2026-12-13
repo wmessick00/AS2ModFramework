@@ -30,6 +30,8 @@ namespace AS2.ModApi.Tests
                 QuarantineMovesRatherThanDeletes();
                 QuarantineIsNullWhenThereIsNothingToMove();
                 QuarantineKeepsOnlyTheMostRecentFew();
+                TryReadTellsAbsentFromUnreadable();
+                AFileHeldOpenIsUnreadableNotAbsent();
             }
             finally
             {
@@ -183,6 +185,70 @@ namespace AS2.ModApi.Tests
         private static void QuarantineIsNullWhenThereIsNothingToMove()
         {
             Null("Quarantine returns null when the file is not there", AS2Store.Quarantine(Path_("never-existed.json")));
+        }
+
+        // ---- Regression: issue #92 -------------------------------------------------------------
+        //
+        // Read answers null for "no file" and for "a file that would not open", and a mod that saves
+        // what it read loses the player's data when it takes the second for the first. TryRead says
+        // which. AS2-MusicFolders lost its play counts that way (AS2-MusicFolders#76).
+
+        private static void TryReadTellsAbsentFromUnreadable()
+        {
+            string contents;
+
+            True("issue #92: TryRead answers for a file that is not there",
+                 AS2Store.TryRead(Path_("try-absent.json"), out contents));
+            Null("issue #92: and the answer is no contents", contents);
+
+            string p = Path_("try-present.json");
+            AS2Store.WriteAtomic(p, "kept");
+            True("issue #92: TryRead answers for a file that is there", AS2Store.TryRead(p, out contents));
+            Same("issue #92: with what it holds", contents, "kept");
+
+            False("issue #92: TryRead does not vouch for a blank path", AS2Store.TryRead("", out contents));
+
+            // File.Exists answers false here, which is how a test for presence ahead of the read
+            // would call it absent. The read itself is refused, so TryRead says it could not read.
+            string folder = Path_("try-a-folder.json");
+            Directory.CreateDirectory(folder);
+            ModApiPlugin.Log.Clear();
+            False("issue #92: a folder where the file should be is unreadable, not absent",
+                  AS2Store.TryRead(folder, out contents));
+            True("issue #92: and the failure is logged", ModApiPlugin.Log.Mentions("Could not read"));
+        }
+
+        /// <summary>The case the issue names: something else has the file open</summary>
+        // An AV scanner or a backup tool holds the file with no sharing, and the read is refused
+        // Windows enforces the share mode on the open. Mono on Linux does not, so there the read
+        // goes through and the check has nothing to show
+        private static void AFileHeldOpenIsUnreadableNotAbsent()
+        {
+            string p = Path_("try-held.json");
+            AS2Store.WriteAtomic(p, "the player's data");
+
+            bool answered;
+            string contents;
+            using (new FileStream(p, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                answered = AS2Store.TryRead(p, out contents);
+            }
+
+            if (answered && contents != null)
+            {
+                Skip("A file held open with FileShare.None was still readable here, so the unreadable "
+                   + "answer could not be shown. Windows refuses that read, and CI runs there.");
+                return;
+            }
+
+            False("issue #92: a file held open by something else is reported as unreadable, not absent", answered);
+            Null("issue #92: Read still answers null for it, as it always did", ReadWhileHeld(p));
+        }
+
+        private static string ReadWhileHeld(string p)
+        {
+            using (new FileStream(p, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                return AS2Store.Read(p);
         }
 
         /// <summary>

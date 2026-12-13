@@ -69,32 +69,58 @@ namespace AS2.ModApi
             }
         }
 
-        /// <summary>Reads a file, or returns null when it is not there</summary>
-        // Absent and unreadable are both null on purpose
-        // A mod's first run has no file, and a mod that has to tell the two apart is a mod about to
-        // lose the player's data over a transient sharing violation
-        // Treat null as "start empty". Never as "the player has no data, so overwrite"
+        /// <summary>Reads a file, or returns null when it is not there or could not be read</summary>
+        // Kept as it was for the mods built against it, and it cannot tell those two apart
+        // A mod that only displays what it read can live with that. A mod that saves what it read
+        // cannot, and should use <see cref="TryRead"/>
+        // Treat null from here as "start empty". Never as "the player has no data, so overwrite"
         public static string Read(string path)
         {
-            if (Str.IsBlank(path)) return null;
+            string contents;
+            TryRead(path, out contents);
+            return contents;
+        }
+
+        /// <summary>
+        /// Reads a file. True with the contents when it was read, true with null when there is no
+        /// file, and false when there is one that could not be read.
+        /// </summary>
+        // #92. Read answered null for both, and its comment told callers never to take null as
+        // "nothing to keep" while giving them no way to tell. AS2-MusicFolders' SongIndex took a
+        // sharing violation as a first run and its next save overwrote the play counts
+        // (AS2-MusicFolders#76). MoreFoldersFile asked File.Exists after the read to tell them
+        // apart, and the file can come or go between the two calls
+        // The answer here comes from the read itself, not from File.Exists, which also answers false
+        // for a file it is not allowed to look at -- that would report a permissions problem as
+        // "no file", the very mistake this exists to prevent. Only "not found" is absent. A sharing
+        // violation, an AV scanner, a denied permission or a folder where the file should be is
+        // false, and a caller that gets false must not save over the file
+        // A blank path is false too: it names no file this could vouch for
+        public static bool TryRead(string path, out string contents)
+        {
+            contents = null;
+            if (Str.IsBlank(path)) return false;
 
             try
             {
                 // Under the padlock: File.Replace unlinks and relinks the name, and a read landing
-                // in that window comes back a sharing violation -- which this reports as null, and
-                // null means "start empty" to every caller. Between processes that is ordinary and
-                // harmless. Inside one, it is a read of the player's data answering "there is none"
-                // while another thread of the same game is midway through saving it.
+                // in that window comes back a sharing violation. Between processes that is ordinary
+                // and reported as false. Inside one, it is a read of the player's data failing while
+                // another thread of the same game is midway through saving it, which needs no
+                // failure at all.
                 lock (PadlockFor(path))
                 {
-                    if (!File.Exists(path)) return null;
-                    return File.ReadAllText(path);
+                    contents = File.ReadAllText(path);
+                    return true;
                 }
             }
+            catch (FileNotFoundException) { return true; }
+            catch (DirectoryNotFoundException) { return true; }
             catch (Exception e)
             {
                 ModApiPlugin.Log.LogWarning("Could not read " + path + ": " + e.Message);
-                return null;
+                contents = null;
+                return false;
             }
         }
 
