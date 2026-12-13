@@ -97,23 +97,49 @@ namespace AS2.ModApi
                     return;
                 }
 
-                // ScorecardFinal.finalScore is deliberately not read. The score comes from the
-                // SendingRideScore broadcast, which is authoritative, so Read() takes it as a
-                // parameter and the field would only be a second, later answer to the same question.
-                _songJustScored = AccessTools.Field(t, "songJustScored");
-                _songSeconds = AccessTools.Field(t, "songSeconds");
-                _greysHit = AccessTools.Field(t, "greysHit");
-                _colorsHit = AccessTools.Field(t, "colorsHit");
-                _numJumps = AccessTools.Field(t, "numJumps");
-                _totalTrickPoints = AccessTools.Field(t, "totalTrickPoints");
-                _scoreFinalizedByLua = AccessTools.Field(t, "scoreFinalizedByLua");
-
-                _usable = true;
+                Bind(t);
             }
             catch (Exception e)
             {
                 ModApiPlugin.Log.LogWarning("Could not resolve ScorecardFinal: " + e.Message);
             }
+        }
+
+        /// <summary>Looks each field up on <paramref name="scorecard"/>, warning once for every one missing</summary>
+        // #96. These used to be assigned without a look, and ReadValue turns a null FieldInfo into a
+        // default without a word, so a renamed field cost its value and said nothing
+        // songJustScored is the one that hurts: without it every RideResult.Song is empty, and a mod
+        // that keys its records on Song.Key records no ride at all
+        // songSeconds and scoreFinalizedByLua are next, because 0 and false read as real answers in a
+        // way the int counters' -1 does not
+        // Split from Resolve so the cold checks can hand it a stand-in with a field missing
+        internal static void Bind(Type scorecard)
+        {
+            // ScorecardFinal.finalScore is deliberately not read. The score comes from the
+            // SendingRideScore broadcast, which is authoritative, so Read() takes it as a
+            // parameter and the field would only be a second, later answer to the same question.
+            _songJustScored = Find(scorecard, "songJustScored",
+                                   "RideResult.Song will be empty on every ride, so a mod that keys its records "
+                                   + "on Song.Key will record none");
+            _songSeconds = Find(scorecard, "songSeconds", "RideResult.SongSeconds will read 0");
+            _greysHit = Find(scorecard, "greysHit", "RideResult.GreysHit will read -1");
+            _colorsHit = Find(scorecard, "colorsHit", "RideResult.ColorsHit will read -1");
+            _numJumps = Find(scorecard, "numJumps", "RideResult.NumJumps will read -1");
+            _totalTrickPoints = Find(scorecard, "totalTrickPoints", "RideResult.TotalTrickPoints will read -1");
+            _scoreFinalizedByLua = Find(scorecard, "scoreFinalizedByLua",
+                                        "RideResult.ScoredByMode will read false, so a ride a mode scored itself "
+                                        + "will look like an ordinary one");
+
+            _usable = true;
+        }
+
+        /// <summary>One field of the scorecard, or null and a warning that says what reads in its place</summary>
+        private static FieldInfo Find(Type scorecard, string name, string consequence)
+        {
+            FieldInfo field = AccessTools.Field(scorecard, name);
+            if (field == null)
+                ModApiPlugin.Log.LogWarning(scorecard.Name + "." + name + " not found in this build; " + consequence + ".");
+            return field;
         }
 
         // ---- Reads ---------------------------------------------------------------------------

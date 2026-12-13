@@ -34,11 +34,48 @@ namespace AS2.ModApi
     // Tokens compare by reference and are never held beyond the turn, so a mod that unloads leaves
     // nothing behind. A name is read off a token only to write a warning, so the draw path does not
     // allocate
+    // A turn lasts one IMGUI event, not one frame (#89, see GuiEvents)
     // Nothing locks. OnGUI runs on the main thread only, which is the one assumption in this file
     // and the same one every GUI call in AS2Ui already makes
     // No Unity and no BepInEx here, so tests\AS2.ModApi.Tests compiles it and drives it cold
     // AS2Ui cannot go there, being IMGUI end to end, and these rules are the half a reader cannot
     // check by looking (see ScrollChecks.cs)
+
+    /// <summary>Numbers IMGUI events, so a scroll turn can last one event rather than one frame</summary>
+    // #89. A turn used to be scoped to Time.frameCount. Unity calls OnGUI several times a frame --
+    // Layout, then Repaint, and more for each input event -- and every one of those calls sees the
+    // same frame number, so a view a mod leaked in the Layout pass read as that same mod nesting its
+    // lists in the Repaint pass. The inner call was refused GUI.BeginScrollView and its rows drew
+    // unclipped from 0,0 for the rest of the frame
+    // A new event is a new frame or a new event type. AS2Ui passes Event.rawType, not type: a
+    // control that calls Use() changes type partway through one OnGUI call, and splitting real
+    // nesting into two turns opens a second scroll view that no EndScrollView ever closes, which is
+    // worse than the bug
+    // AS2Ui only sees an event when a mod calls it, so ModApiPlugin's own OnGUI reports every event
+    // it is handed too. Otherwise Layout, a MouseMove nobody drew in, and Layout again would read as
+    // one event
+    // What this cannot do is tell two OnGUI calls inside one event apart. Unity hands every
+    // MonoBehaviour the same event, and nothing public says which one is drawing, so one mod with
+    // two MonoBehaviours, one leaking and one drawing after it, still reads as nesting there. The
+    // nesting warning says so
+    internal sealed class GuiEvents
+    {
+        private int _count;
+        private int _frame = -1;
+        private int _type = -1;
+
+        /// <summary>The number of the event in progress. It moves on when the frame or the event type does</summary>
+        internal int Current(int frame, int eventType)
+        {
+            if (frame != _frame || eventType != _type)
+            {
+                _count++;
+                _frame = frame;
+                _type = eventType;
+            }
+            return _count;
+        }
+    }
 
     /// <summary>Decides whose turn the one shared scroll view is, and names the mod on a bad turn</summary>
     internal sealed class ScrollTurns
@@ -58,13 +95,13 @@ namespace AS2.ModApi
         // rest of the session
         private bool _active;
 
-        /// <summary>The frame the owner opened its view in. Only a warning reads this</summary>
-        private int _frame;
+        /// <summary>The IMGUI event the owner opened its view in, numbered by <see cref="GuiEvents"/></summary>
+        private int _event;
 
         /// <summary>
-        /// Claims the scroll view for <paramref name="caller"/> in frame <paramref name="frame"/>.
+        /// Claims the scroll view for <paramref name="caller"/> in IMGUI event <paramref name="imguiEvent"/>.
         /// </summary>
-        internal ScrollBegin Begin(object caller, int frame)
+        internal ScrollBegin Begin(object caller, int imguiEvent)
         {
             var turn = new ScrollBegin();
 
@@ -73,11 +110,14 @@ namespace AS2.ModApi
                 // The owner nesting its own lists is the one case that is not a leak. AS2Ui cannot
                 // draw a scroll view inside a scroll view, so the inner list is refused -- but the
                 // outer view stays open and stays the owner's, which is why the depth counts.
-                if (ReferenceEquals(_owner, caller) && _frame == frame)
+                // The second half of the warning is the case GuiEvents cannot tell from nesting.
+                if (ReferenceEquals(_owner, caller) && _event == imguiEvent)
                 {
                     _depth++;
                     turn.Warning = "AS2Ui.BeginScroll does not nest. " + Name(caller)
-                                 + " already has a scroll view open, so its inner list will not scroll.";
+                                 + " already has a scroll view open in this IMGUI event, so its inner list "
+                                 + "will not scroll. If it does not nest its lists, one of its OnGUI methods "
+                                 + "returned without calling AS2Ui.EndScroll.";
                     return turn;
                 }
 
@@ -89,15 +129,15 @@ namespace AS2.ModApi
                 // there is nothing left to pop, and popping anyway would take a control off some
                 // other mod's stack.
                 turn.Warning = "AS2Ui.BeginScroll dropped a scroll view that " + Name(_owner)
-                             + (_frame == frame ? " opened earlier in this frame"
-                                                : " opened in an earlier frame")
+                             + (_event == imguiEvent ? " opened earlier in this IMGUI event"
+                                                     : " opened in an earlier IMGUI event")
                              + " and never closed. That mod has to call AS2Ui.EndScroll on every path "
                              + "out of its OnGUI. " + Name(caller) + " gets a scroll view of its own.";
             }
 
             _owner = caller;
             _depth = 1;
-            _frame = frame;
+            _event = imguiEvent;
             _active = false;
 
             turn.Open = true;

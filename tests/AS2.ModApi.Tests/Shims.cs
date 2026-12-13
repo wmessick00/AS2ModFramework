@@ -57,10 +57,21 @@ internal sealed class Mode
 }
 
 /// <summary>The game's settings dialog. Patches watches it open and close</summary>
-internal static class Settings
+// Not static, because the real one is Settings : Menu and that inheritance is what #97 is about
+internal class Settings : Menu
 {
-    private static void OnEnable() { }
-    private static void OnDisable() { }
+    private void OnEnable() { }
+    private void OnDisable() { }
+}
+
+/// <summary>The settings dialog's base type</summary>
+// The shipped Menu declares neither method. This one does, to stand for a build where it does,
+// which is the build where a lookup that walks base types finds the wrong OnEnable once Settings
+// stops declaring its own
+internal class Menu
+{
+    private void OnEnable() { }
+    private void OnDisable() { }
 }
 
 /// <summary>
@@ -297,13 +308,22 @@ namespace HarmonyLib
             return null;
         }
 
-        public static MethodInfo Method(Type type, string name)
+        /// <summary>The real one walks up the base types until a name matches, and so does this</summary>
+        // A name in <see cref="Hidden"/> stands for a member that type no longer declares, so the
+        // walk carries on to the base, as HarmonyX's does. A shim that stopped at the type named
+        // would hide #97 rather than reproduce it
+        public static MethodInfo Method(Type type, string name, Type[] parameters = null, Type[] generics = null)
         {
-            if (type == null || Hidden.Contains(type.Name + "." + name)) return null;
-            return type.GetMethod(name, All);
+            for (Type t = type; t != null; t = t.BaseType)
+            {
+                MethodInfo found = DeclaredMethod(t, name, parameters, generics);
+                if (found != null) return found;
+            }
+            return null;
         }
 
-        public static MethodInfo Method(Type type, string name, Type[] parameters)
+        /// <summary>Only what the type itself declares, as HarmonyX's DeclaredMethod</summary>
+        public static MethodInfo DeclaredMethod(Type type, string name, Type[] parameters = null, Type[] generics = null)
         {
             if (type == null || Hidden.Contains(type.Name + "." + name)) return null;
             return parameters == null

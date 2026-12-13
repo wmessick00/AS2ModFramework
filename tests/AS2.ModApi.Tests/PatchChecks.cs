@@ -40,6 +40,7 @@ namespace AS2.ModApi.Tests
                 AnIntactGameGetsEveryHook();
                 AMissingTypeCostsOneEventAndWarns();
                 AMissingMethodCostsOneEventAndNamesIt();
+                AHookOnlyABaseTypeDeclaresIsMissingToo();
                 AFailingPatchDoesNotStopTheRest();
             }
             finally
@@ -106,6 +107,32 @@ namespace AS2.ModApi.Tests
                  && harmony.Applied.Contains("RingDesignManager.OnDisable"));
 
             True("and the warning names the member", ModApiPlugin.Log.Mentions("OnListItemSelected"));
+        }
+
+        // ---- Regression: issue #97 ---------------------------------------------------------------
+        //
+        // The check above hides a member outright. This one hides it the way a build would really
+        // lose it: Settings stops declaring OnEnable, and its base type Menu still has one. A lookup
+        // that walks base types finds Menu's, patches it, and SettingsDialogToggled then fires for
+        // every menu in the game, with nothing in the log.
+
+        private static void AHookOnlyABaseTypeDeclaresIsMissingToo()
+        {
+            AccessTools.Hidden.Clear();
+            AccessTools.Hidden.Add("Settings.OnEnable");
+
+            var harmony = new Harmony("as2.modapi.tests");
+            ModApiPlugin.Log.Clear();
+
+            Patches.ApplyAll(harmony);
+
+            False("issue #97: a hook Settings no longer declares is not patched onto its base type",
+                  harmony.Applied.Contains("Menu.OnEnable"));
+            True("issue #97: and is reported missing under its own name",
+                 ModApiPlugin.Log.Mentions("Settings.OnEnable not found"));
+            True("issue #97: while the hook Settings still declares is patched where it is",
+                 harmony.Applied.Contains("Settings.OnDisable"));
+            True("issue #97: and every other hook still applies", harmony.Applied.Count == Expected.Length - 1);
         }
 
         /// <summary>

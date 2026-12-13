@@ -77,13 +77,18 @@ namespace AS2.ModApi
             Patch(harmony, sandbox, "NewLua", null, nameof(NewLuaPostfix));
         }
 
+        // DeclaredMethod, not Method. #97 -- Method walks up the base types until a name matches, so a
+        // build where Settings stops declaring OnEnable, and Menu or some other base has one, hands
+        // back the base's method. That gets patched, the postfix runs for every subclass of it, and
+        // SettingsDialogToggled fires whenever any menu opens -- the opposite of one event and one
+        // warning. A hook found only on a base type is a hook this build does not have
+        // Every target here is declared on the type named, checked against the shipped
+        // Assembly-CSharp
         private static void Patch(Harmony harmony, Type target, string method, Type[] parameters, string postfixName)
         {
             try
             {
-                MethodInfo original = parameters == null
-                    ? AccessTools.Method(target, method)
-                    : AccessTools.Method(target, method, parameters);
+                MethodInfo original = AccessTools.DeclaredMethod(target, method, parameters);
 
                 if (original == null)
                 {

@@ -98,6 +98,8 @@
     <Compile Include="..\..\src\AS2.ModApi\MessengerBridge.cs" Link="Production\MessengerBridge.cs" />
     <Compile Include="..\..\src\AS2.ModApi\AS2GameEvents.cs"   Link="Production\AS2GameEvents.cs" />
     <Compile Include="..\..\src\AS2.ModApi\ScorecardReader.cs" Link="Production\ScorecardReader.cs" />
+    <!-- How much of a throwing subscriber reaches the log. Both event classes report through it. See #94. -->
+    <Compile Include="..\..\src\AS2.ModApi\SubscriberFaults.cs" Link="Production\SubscriberFaults.cs" />
     <Compile Include="..\..\src\AS2.ModApi\RideResult.cs"      Link="Production\RideResult.cs" />
     <Compile Include="..\..\src\AS2.ModApi\SongInfo.cs"        Link="Production\SongInfo.cs" />
 

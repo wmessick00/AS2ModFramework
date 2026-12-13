@@ -907,6 +907,18 @@ namespace AS2.ModApi
         // that left a view open
         private static readonly ScrollTurns Turns = new ScrollTurns();
 
+        /// <summary>Which IMGUI event this is, so a scroll turn lasts one event and not one frame (#89)</summary>
+        private static readonly GuiEvents Events = new GuiEvents();
+
+        /// <summary>Notes the IMGUI event in progress. ModApiPlugin calls this from its own OnGUI</summary>
+        // AS2Ui sees an event only when a mod calls into it. The plugin's OnGUI runs for every event
+        // it is handed, so an event no mod drew in still moves the count on. See GuiEvents
+        internal static void NoteEvent()
+        {
+            Event e = Event.current;
+            if (e != null) Events.Current(Time.frameCount, (int)e.rawType);
+        }
+
         /// <summary>
         /// The body and the content height <see cref="EndScroll"/> measures the scrollbar against,
         /// so the bar lands beside the same body the open call was given.
@@ -936,7 +948,9 @@ namespace AS2.ModApi
 
             // Who is asking, so that a view left open can be attributed to the mod that left it, and
             // so that one mod's leak cannot refuse the next mod a scroll view. See ScrollTurns.
-            ScrollBegin turn = Turns.Begin(Assembly.GetCallingAssembly(), Time.frameCount);
+            // rawType, not type: see GuiEvents for what a Use() between two calls would otherwise do.
+            int imguiEvent = Events.Current(Time.frameCount, (int)Event.current.rawType);
+            ScrollBegin turn = Turns.Begin(Assembly.GetCallingAssembly(), imguiEvent);
             if (turn.Warning != null) WarnOnce(turn.Warning);
             if (!turn.Open) return rows;
 

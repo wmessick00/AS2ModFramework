@@ -69,32 +69,59 @@ namespace AS2.ModApi
             }
         }
 
-        /// <summary>Reads a file, or returns null when it is not there</summary>
-        // Absent and unreadable are both null on purpose
-        // A mod's first run has no file, and a mod that has to tell the two apart is a mod about to
-        // lose the player's data over a transient sharing violation
-        // Treat null as "start empty". Never as "the player has no data, so overwrite"
+        /// <summary>Reads a file, or returns null when it is not there or could not be read</summary>
+        // Kept as it was for the mods built against it, and it cannot tell those two apart
+        // A mod that only displays what it read can live with that. A mod that saves what it read
+        // cannot, and should use <see cref="TryRead"/>
+        // Treat null from here as "start empty". Never as "the player has no data, so overwrite"
         public static string Read(string path)
         {
-            if (Str.IsBlank(path)) return null;
+            string contents;
+            TryRead(path, out contents);
+            return contents;
+        }
+
+        /// <summary>
+        /// Reads a file. True with the contents when it was read, true with null when there is no
+        /// file, and false when there is one that could not be read.
+        /// </summary>
+        // #92. Read answered null for both, and its comment told callers never to take null as
+        // "nothing to keep" while giving them no way to tell. AS2-MusicFolders' SongIndex took a
+        // sharing violation as a first run and its next save overwrote the play counts
+        // (AS2-MusicFolders#76). MoreFoldersFile asked File.Exists after the read to tell them
+        // apart, and the file can come or go between the two calls
+        // The answer here comes from the read itself, not from File.Exists, which also answers false
+        // for a file it is not allowed to look at -- that would report a permissions problem as
+        // "no file", the very mistake this exists to prevent. Only "not found" is absent. A sharing
+        // violation, an AV scanner, a denied permission or a folder where the file should be is
+        // false, and a caller that gets false must not save over the file
+        // A blank path is false too: it names no file this could vouch for
+        public static bool TryRead(string path, out string contents)
+        {
+            contents = null;
+            if (Str.IsBlank(path)) return false;
 
             try
             {
                 // Under the padlock: File.Replace unlinks and relinks the name, and a read landing
-                // in that window comes back a sharing violation -- which this reports as null, and
-                // null means "start empty" to every caller. Between processes that is ordinary and
-                // harmless. Inside one, it is a read of the player's data answering "there is none"
-                // while another thread of the same game is midway through saving it.
+                // in that window comes back a sharing violation. Between processes that is ordinary
+                // and reported as false. Inside one, it is a read of the player's data failing while
+                // another thread of the same game is midway through saving it, which needs no
+                // failure at all.
                 lock (PadlockFor(path))
                 {
-                    if (!File.Exists(path)) return null;
-                    return File.ReadAllText(path);
+                    RecoverInterruptedSwap(path);
+                    contents = File.ReadAllText(path);
+                    return true;
                 }
             }
+            catch (FileNotFoundException) { return true; }
+            catch (DirectoryNotFoundException) { return true; }
             catch (Exception e)
             {
                 ModApiPlugin.Log.LogWarning("Could not read " + path + ": " + e.Message);
-                return null;
+                contents = null;
+                return false;
             }
         }
 
@@ -140,6 +167,10 @@ namespace AS2.ModApi
             string directory = Path.GetDirectoryName(path);
             if (!Str.IsBlank(directory) && !Directory.Exists(directory)) Directory.CreateDirectory(directory);
 
+            // Before anything else. A mod that saves without reading first would otherwise take the
+            // "no file" branch below and leave the player's data in .bak for a later fallback to find.
+            RecoverInterruptedSwap(path);
+
             File.WriteAllText(temp, contents ?? string.Empty);
 
             if (!File.Exists(path))
@@ -180,7 +211,8 @@ namespace AS2.ModApi
         // here to answer
         // A stale read-only copy, or a backup tool holding it open, took out both paths at once
         // .bak is this method's own working name, written by nothing else, and it exists only
-        // between the two renames below
+        // between the two renames below -- unless the process dies between them, which
+        // <see cref="RecoverInterruptedSwap"/> answers
         //
         // After the swap .bak becomes .prev, so a fallback write leaves the same two files a
         // File.Replace write leaves
@@ -192,10 +224,16 @@ namespace AS2.ModApi
         {
             string backup = path + ".bak";
 
-            // Only an earlier fallback that could not clean up leaves one of these. Clearing it is
-            // safe here and nowhere later: the real file is still in place, so a throw at this point
-            // costs nothing but the write.
-            if (File.Exists(backup)) File.Delete(backup);
+            // An earlier fallback that could not clean up leaves one of these, and so does a save
+            // that was cut off when RecoverInterruptedSwap could not put it back. This used to be
+            // deleted on the grounds that the real file is in place. After a crash that does not
+            // follow: the file in place may be an empty start, and the .bak the last copy of the
+            // player's data (#91). So it is set aside the way an unreadable file is, where the player
+            // can still find it. A throw here still costs nothing but the write.
+            string stale = SetAside(backup, path);
+            if (stale != null)
+                ModApiPlugin.Log.LogWarning("Found " + backup + " left over from an earlier save, and kept it as "
+                                            + stale + " in case it is the only copy of that data.");
             File.Move(path, backup);
 
             try
@@ -210,6 +248,40 @@ namespace AS2.ModApi
 
             KeepAsPrevious(backup, previous);
             return true;
+        }
+
+        /// <summary>Puts the player's data back where a save that was cut off mid-swap left it</summary>
+        // #91. RenameIntoPlace moves the real file to .bak and then moves .tmp into its name. A
+        // process that dies between the two -- a crash, an Alt-F4, a power cut -- runs no Restore,
+        // so the real name is empty and the data is in .bak alone. Read answered "no file", every
+        // caller started empty, and the next fallback write deleted the .bak as a leftover
+        // .bak exists only between those two renames, or after a Restore that could not run and said
+        // so, so a .bak with no real file beside it is that state and nothing else
+        // .bak, not .tmp. The save never returned, so for the caller it did not happen, and a .tmp
+        // written just before a power cut may never have reached the disk
+        // .prev is left alone. A .prev with no real file is also what a player deleting the file to
+        // reset a mod leaves, and putting it back would undo the reset
+        // Throws when the move fails, so a read reports "could not read" rather than "no file", and a
+        // write does not go ahead over the top. The caller holds the path's padlock
+        private static void RecoverInterruptedSwap(string path)
+        {
+            string backup = path + ".bak";
+            if (File.Exists(path) || !File.Exists(backup)) return;
+
+            try
+            {
+                File.Move(backup, path);
+            }
+            catch (Exception e)
+            {
+                ModApiPlugin.Log.LogError(
+                    "Found " + backup + " with no " + Path.GetFileName(path) + " beside it, which a save that "
+                    + "was cut off leaves, and could not put it back: " + e.Message + " Rename it to "
+                    + Path.GetFileName(path) + " to get the data back.");
+                throw;
+            }
+
+            ModApiPlugin.Log.LogWarning("Restored " + path + " from " + backup + ", which a save that was cut off left behind.");
         }
 
         /// <summary>Puts the old contents back after the fallback swap failed halfway</summary>
@@ -281,26 +353,10 @@ namespace AS2.ModApi
                 // into a create -- and the copy set aside is the one the write was replacing.
                 lock (PadlockFor(path))
                 {
-                    if (!File.Exists(path)) return null;
-
-                    string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture);
-                    string destination = path + "." + stamp + ".bad";
-
-                    // Two failures inside the same tenth of a microsecond are not going to happen, but a
-                    // collision must not throw over the file it was trying to save. The suffix keeps the
-                    // same width so it cannot disturb the ordering above.
-                    int suffix = 1;
-                    while (File.Exists(destination))
-                    {
-                        destination = path + "." + stamp + suffix.ToString("D2", CultureInfo.InvariantCulture) + ".bad";
-                        suffix++;
-                }
-
-                File.Move(path, destination);
-                ModApiPlugin.Log.LogWarning("Kept the unreadable " + path + " as " + destination + ".");
-
-                TrimQuarantined(path);
-                return destination;
+                    string destination = SetAside(path, path);
+                    if (destination != null)
+                        ModApiPlugin.Log.LogWarning("Kept the unreadable " + path + " as " + destination + ".");
+                    return destination;
                 }
             }
             catch (Exception e)
@@ -308,6 +364,33 @@ namespace AS2.ModApi
                 ModApiPlugin.Log.LogWarning("Could not set aside " + path + ": " + e.Message);
                 return null;
             }
+        }
+
+        /// <summary>Moves <paramref name="source"/> to a stamped .bad name beside <paramref name="path"/></summary>
+        // Quarantine's move, shared with RenameIntoPlace's stale .bak, so that every kept copy of one
+        // file has one name pattern and one trim, and a player looking for old data looks in one place
+        // Returns null when there is nothing to move. Throws when the move fails. The caller holds
+        // the path's padlock
+        private static string SetAside(string source, string path)
+        {
+            if (!File.Exists(source)) return null;
+
+            string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture);
+            string destination = path + "." + stamp + ".bad";
+
+            // Two failures inside the same tenth of a microsecond are not going to happen, but a
+            // collision must not throw over the file it was trying to save. The suffix keeps the
+            // same width so it cannot disturb the ordering above.
+            int suffix = 1;
+            while (File.Exists(destination))
+            {
+                destination = path + "." + stamp + suffix.ToString("D2", CultureInfo.InvariantCulture) + ".bad";
+                suffix++;
+            }
+
+            File.Move(source, destination);
+            TrimQuarantined(path);
+            return destination;
         }
 
         /// <summary>Drops the oldest quarantined copies past <see cref="MaxQuarantined"/></summary>

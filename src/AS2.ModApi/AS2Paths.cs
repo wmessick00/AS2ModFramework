@@ -39,6 +39,7 @@ namespace AS2.ModApi
         // A storage key comes from a Workshop folder name somebody else chose
         // Path.Combine takes a rooted name whole and drops the data folder
         // "nul.json" is a Windows device that swallows the write (see <see cref="PathGuard"/>)
+        // "skin-settings.json." is skin-settings.json on Windows and a second file on Proton
         // Key data by putting the key inside one file, not by spelling it into the name
         public static string DataFile(string fileName)
         {
@@ -46,8 +47,8 @@ namespace AS2.ModApi
 
             if (!PathGuard.IsPlainFileName(fileName))
                 throw new ArgumentException(
-                    "A data file needs a plain file name -- not a path, and not a Windows device "
-                    + "name such as NUL: '" + fileName + "'.", "fileName");
+                    "A data file needs a plain file name -- not a path, not a Windows device name "
+                    + "such as NUL, and not ending in a dot or a space: '" + fileName + "'.", "fileName");
 
             return Path.Combine(DataDir, fileName);
         }
