@@ -151,14 +151,10 @@ checks this before it builds and refuses rather than releasing half of it.
 
 ## Contributing
 
-The [wiki][wiki] is written for mod authors. The notes for working on the framework itself are in
-[`docs/`](docs):
-
-- [`docs/verification.md`](docs/verification.md) — the build, deploy and launch loop, and the cold
-  checks
-- [`docs/game-internals.md`](docs/game-internals.md) — the game types the framework hooks
-- [`docs/gotchas.md`](docs/gotchas.md) — patching style and net35 build traps
-- [`docs/distribution.md`](docs/distribution.md) — packaging and publishing
+Open an issue before you start on anything large, so we can agree on the shape of it first. To
+propose a new event, include the game type, the method and its signature, the same as
+[Adding a Hook][wiki-hook] describes. Build and run the cold checks as described in
+*Building from source* above, and make sure both suites pass before you open a pull request.
 
 The game is the harness. Verifying anything bound to Unity or BepInEx means running it.
 
@@ -181,3 +177,4 @@ bundled component.
 [wiki]: https://github.com/wmessick00/AS2ModFramework/wiki
 [wiki-install]: https://github.com/wmessick00/AS2ModFramework/wiki/Installing
 [wiki-first]: https://github.com/wmessick00/AS2ModFramework/wiki/Your-First-Plugin
+[wiki-hook]: https://github.com/wmessick00/AS2ModFramework/wiki/Adding-a-Hook
