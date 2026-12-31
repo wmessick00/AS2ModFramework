@@ -207,7 +207,7 @@ if ($Publish) {
         Write-Host '    from -ChangeLogText'
     }
     elseif ($ChangeLog) {
-        $changes = (Get-Content $ChangeLog -Raw).TrimEnd()
+        $changes = (Get-Content $ChangeLog -Raw -Encoding UTF8).TrimEnd()
         Write-Host "    from $ChangeLog"
     }
     else {

@@ -61,8 +61,13 @@ $ErrorActionPreference = 'Stop'
 function Invoke-Native {
     param([string]$Exe, [string[]]$Arguments)
     $previous = $ErrorActionPreference
+    $previousEncoding = [Console]::OutputEncoding
     $ErrorActionPreference = 'Continue'
     try {
+        # git and gh write UTF-8. Windows PowerShell decodes with the console's code page, generally
+        # 437, which turned an en dash in a title into three wrong characters on the mod page.
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+
         # 2>&1, not 2>$null. A redirected native stderr line becomes an ErrorRecord, which is the
         # whole reason this runs under Continue. Merged, both streams arrive in one list and the
         # record type tells them apart.
@@ -79,7 +84,10 @@ function Invoke-Native {
 
         return [pscustomobject]@{ ExitCode = $code; Output = $out; Error = $err }
     }
-    finally { $ErrorActionPreference = $previous }
+    finally {
+        [Console]::OutputEncoding = $previousEncoding
+        $ErrorActionPreference = $previous
+    }
 }
 
 # ---- The parsing, kept separate so tests\Check-ReleaseTooling.ps1 can drive it ------------------
