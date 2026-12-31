@@ -437,7 +437,7 @@ try {
 
 }
 finally {
-    Remove-Item function:global:gh -ErrorAction SilentlyContinue
+    Remove-Item function:gh -ErrorAction SilentlyContinue
     Remove-Variable -Name ChangeListGh -Scope Global -ErrorAction SilentlyContinue
     try { Remove-Item -Recurse -Force $clWork } catch { }
 }
@@ -468,6 +468,57 @@ try {
 finally {
     [Console]::OutputEncoding = $encBefore
     Remove-Item -Recurse -Force $encRepo -ErrorAction SilentlyContinue
+}
+
+# ---- The release notes reach gh whole -----------------------------------------------------------
+#
+# Issue #109. The function is lifted out of pack.ps1, and gh is a real program here: a stand-in
+# function is handed its arguments directly, so it never sees what 5.1 does to a quote on the way out.
+
+Write-Output ''
+Write-Output 'Passing the release notes to gh'
+
+$packAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'tools\pack.ps1'), [ref]$null, [ref]$null)
+$release = $packAst.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'New-GitHubRelease' }, $true)
+if (-not $release) { throw 'pack.ps1 no longer defines New-GitHubRelease. If it was renamed, rename it here too.' }
+Invoke-Expression $release.Extent.Text
+
+$ghDir = Join-Path ([IO.Path]::GetTempPath()) ('as2-gh-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $ghDir | Out-Null
+$ghPathBefore = $env:PATH
+$env:AS2_GH_ARGS = Join-Path $ghDir 'arguments.txt'
+try {
+    # Writes one argument to a line. PowerShell 7 cannot compile a program, so there it is a script.
+    if ($PSVersionTable.PSVersion.Major -le 5) {
+        Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $ghDir 'gh.exe') -TypeDefinition @'
+public static class Gh {
+    public static void Main(string[] args) {
+        System.IO.File.WriteAllLines(System.Environment.GetEnvironmentVariable("AS2_GH_ARGS"), args);
+    }
+}
+'@
+    }
+    else {
+        $stub = Join-Path $ghDir 'gh'
+        [IO.File]::WriteAllText($stub, "#!/bin/sh`nprintf '%s\n' `"`$@`" > `"`$AS2_GH_ARGS`"`n")
+        & chmod +x $stub
+    }
+    $env:PATH = $ghDir + [IO.Path]::PathSeparator + $env:PATH
+
+    $ghNotes = "## What changed`n`n- Show the `"Most played`" playlist first`n- Fix #80" + [char]0x2013 + '#86'
+    $ghNotesPath = Join-Path $ghDir 'notes.md'
+    New-GitHubRelease 'v1.2.3' @('one.zip', 'one.zip.sha256') ([pscustomobject]@{ Slug = 'owner/repo'; Branch = 'main' }) 'Fixture 1.2.3' $ghNotes $ghNotesPath
+
+    Same 'gh gets the tag, the assets and the options, and nothing else' `
+         ([IO.File]::ReadAllLines($env:AS2_GH_ARGS) -join '|') `
+         "release|create|v1.2.3|one.zip|one.zip.sha256|--repo|owner/repo|--target|main|--title|Fixture 1.2.3|--notes-file|$ghNotesPath"
+    Same 'the notes file holds the notes unchanged, quotes included' ([IO.File]::ReadAllText($ghNotesPath)) $ghNotes
+    Same 'and has no byte order mark' ([IO.File]::ReadAllBytes($ghNotesPath)[0]) ([int][char]'#')
+}
+finally {
+    $env:PATH = $ghPathBefore
+    Remove-Item Env:\AS2_GH_ARGS -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $ghDir -ErrorAction SilentlyContinue
 }
 
 # ---- Summary -----------------------------------------------------------------------------------

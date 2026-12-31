@@ -821,7 +821,16 @@ $checksums
 # $LASTEXITCODE is the check, and it is right here. Invoke-Native clears the global on purpose
 # -- see the comment on its copy in Get-NextVersion.ps1 -- so a call routed through it would
 # have to test .ExitCode instead, and a half-converted file is how that gets missed.
-& gh release create $tag @assets --repo $($upstream.Slug) --target $($upstream.Branch) --title "AS2ModFramework $version" --notes $notes
-if ($LASTEXITCODE -ne 0) { throw "gh release create failed for $tag" }
+#
+# The notes go through a file. Windows PowerShell 5.1 does not escape a double quote inside an
+# argument, so one in a pull request title cut the notes short and gh read the rest as asset names,
+# after the bump was already pushed (#109). No byte order mark, which gh would publish as text.
+function New-GitHubRelease($tag, $assets, $upstream, $title, $notes, $notesPath) {
+    [IO.File]::WriteAllText($notesPath, $notes, (New-Object System.Text.UTF8Encoding $false))
+    & gh release create $tag @assets --repo $($upstream.Slug) --target $($upstream.Branch) --title $title --notes-file $notesPath
+    if ($LASTEXITCODE -ne 0) { throw "gh release create failed for $tag" }
+}
+
+New-GitHubRelease $tag $assets $upstream "AS2ModFramework $version" $notes (Join-Path $repoRoot 'build\release-notes.md')
 
 Write-Step "Published $tag"
