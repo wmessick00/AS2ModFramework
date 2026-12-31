@@ -63,6 +63,15 @@ Launch from Steam, then check `AS2ModLoader\bootstrap.log` ends with `Handed off
 
 The Vortex steps, the ini fallback, the split packages and uninstalling: [Installing][wiki-install].
 
+## Mods that use it
+
+- **[Skin Settings][nexus-skin]** — an in-game settings menu for skins and modes. It only works for
+  a skin or mode that declares its options in a `skinsettings.lua` or `modsettings.lua`
+- **[Music Folders][nexus-music]** — add your own music folders to Browse Music from inside the game,
+  and add a Most played playlist to it
+
+Install the framework first. Each mod adds an entry to the Mod Menu, in the game's Settings.
+
 ## What this framework does not touch
 
 Two questions get asked about any Audiosurf 2 mod loader. Both are checked by a script rather than
@@ -104,7 +113,7 @@ dotnet build src/AS2.ModApi/AS2.ModApi.csproj -c Release
 The cold checks are the one part that builds without the game:
 
 ```
-dotnet run --project tests/AS2.ModApi.Tests       # 518 checks
+dotnet run --project tests/AS2.ModApi.Tests       # 540 checks
 dotnet run --project tests/AS2.Bootstrap.Tests    # 74 checks
 ```
 
@@ -174,6 +183,8 @@ bundled component.
 [patch]: https://audiosurf2.info/download/windows
 [nexus]: https://www.nexusmods.com/audiosurf2/mods/1
 [vortex-ext]: https://www.nexusmods.com/site/mods/2315
+[nexus-skin]: https://www.nexusmods.com/audiosurf2/mods/2
+[nexus-music]: https://www.nexusmods.com/audiosurf2/mods/3
 [wiki]: https://github.com/wmessick00/AS2ModFramework/wiki
 [wiki-install]: https://github.com/wmessick00/AS2ModFramework/wiki/Installing
 [wiki-first]: https://github.com/wmessick00/AS2ModFramework/wiki/Your-First-Plugin
