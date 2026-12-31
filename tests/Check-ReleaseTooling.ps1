@@ -442,6 +442,34 @@ finally {
     try { Remove-Item -Recurse -Force $clWork } catch { }
 }
 
+# ---- The change list, read off a console that is not UTF-8 --------------------------------------
+#
+# A real git and code page 437, because a stand-in function never goes through the decoding.
+
+Write-Output ''
+Write-Output 'Reading a title that is not plain ASCII'
+
+$encRepo = Join-Path ([IO.Path]::GetTempPath()) ('as2-encoding-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+$encBefore = [Console]::OutputEncoding
+New-Item -ItemType Directory -Path $encRepo | Out-Null
+try {
+    $encTitle = 'Fix #80' + [char]0x2013 + '#86'
+    $encMessage = Join-Path $encRepo 'message.txt'
+    [IO.File]::WriteAllText($encMessage, $encTitle, (New-Object System.Text.UTF8Encoding $false))
+    & git -C $encRepo init -q
+    & git -C $encRepo -c user.email=check@example.invalid -c user.name=check commit -q --allow-empty -F $encMessage
+    if ($LASTEXITCODE -ne 0) { throw 'git commit failed in the fixture repository' }
+
+    [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
+    $encList = & (Join-Path $repoRoot 'tools\Get-ChangeList.ps1') -RepoRoot $encRepo
+    Same 'an en dash survives into the change list' $encList "- $encTitle"
+    Same 'and the console encoding is put back' ([Console]::OutputEncoding.CodePage) 437
+}
+finally {
+    [Console]::OutputEncoding = $encBefore
+    Remove-Item -Recurse -Force $encRepo -ErrorAction SilentlyContinue
+}
+
 # ---- Summary -----------------------------------------------------------------------------------
 
 Write-Output ''
