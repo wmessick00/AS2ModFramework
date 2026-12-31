@@ -39,6 +39,9 @@ namespace AS2.ModApi.Tests
                 APreviousCopyAloneIsLeftAlone();
                 ASupersededBackupDoesNotUndoAReset();
                 ASupersededBackupDoesNotUndoQuarantine();
+                AReplaceThatStopsHalfwayIsFinished();
+                AReplaceThatCannotBeFinishedPutsTheOldDataBack();
+                AReplaceThatCannotBeUndoneKeepsBothCopies();
             }
             finally
             {
@@ -433,6 +436,77 @@ namespace AS2.ModApi.Tests
             True("issue #100: quarantine keeps the latest copy", quarantined != null && File.ReadAllText(quarantined) == "newer");
             Null("issue #100: a read after quarantine remains empty", AS2Store.Read(path));
             True("issue #100: the superseded copy stays available for manual recovery", File.Exists(path + ".bak"));
+        }
+
+        // ---- Regression: issue #108 ------------------------------------------------------------
+        //
+        // File.Replace can fail with the old file already moved to .prev and the new one still in
+        // .tmp. The fallback took the real file to be in place, and both copies were lost.
+
+        /// <summary>Runs <paramref name="body"/> with a swap that moves the old file to .prev, then fails</summary>
+        private static void WithReplaceStoppingHalfway(Action<string, string> alsoDo, Action body)
+        {
+            Action<string, string, string> real = AS2Store.ReplaceFile;
+            AS2Store.ReplaceFile = delegate (string temp, string path, string backup)
+            {
+                if (File.Exists(backup)) File.Delete(backup);
+                File.Move(path, backup);
+                if (alsoDo != null) alsoDo(temp, path);
+                throw new IOException("Simulated Win32 error 1177");
+            };
+
+            try { body(); }
+            finally { AS2Store.ReplaceFile = real; }
+        }
+
+        private static void AReplaceThatStopsHalfwayIsFinished()
+        {
+            string p = Path_("half-replaced.json");
+            AS2Store.WriteAtomic(p, "old");
+
+            WithReplaceStoppingHalfway(null, delegate
+            {
+                True("issue #108: a replace that stopped halfway is finished", AS2Store.WriteAtomic(p, "new"));
+            });
+
+            Same("issue #108: the new contents are in place", AS2Store.Read(p), "new");
+            Same("issue #108: the old contents are the .prev", File.ReadAllText(p + ".prev"), "old");
+            False("issue #108: and no .tmp is left", File.Exists(p + ".tmp"));
+        }
+
+        /// <summary>The last rename fails too, here because the .tmp has gone</summary>
+        private static void AReplaceThatCannotBeFinishedPutsTheOldDataBack()
+        {
+            string p = Path_("half-replaced-no-temp.json");
+            AS2Store.WriteAtomic(p, "old");
+
+            WithReplaceStoppingHalfway(delegate (string temp, string path) { File.Delete(temp); }, delegate
+            {
+                False("issue #108: a replace that cannot be finished reports failure", AS2Store.WriteAtomic(p, "new"));
+            });
+
+            string contents;
+            True("issue #108: and the file is still readable", AS2Store.TryRead(p, out contents));
+            Same("issue #108: with the old contents", contents, "old");
+        }
+
+        /// <summary>Neither rename can run, here because a folder has taken the name</summary>
+        private static void AReplaceThatCannotBeUndoneKeepsBothCopies()
+        {
+            string p = Path_("half-replaced-blocked.json");
+            AS2Store.WriteAtomic(p, "old");
+
+            ModApiPlugin.Log.Clear();
+            WithReplaceStoppingHalfway(delegate (string temp, string path) { Directory.CreateDirectory(path); }, delegate
+            {
+                False("issue #108: a replace that cannot be undone reports failure", AS2Store.WriteAtomic(p, "new"));
+            });
+
+            Same("issue #108: the old contents are kept in .prev", File.ReadAllText(p + ".prev"), "old");
+            True("issue #108: the new contents are kept in .tmp",
+                 File.Exists(p + ".tmp") && File.ReadAllText(p + ".tmp") == "new");
+            True("issue #108: the log names the old copy", ModApiPlugin.Log.Mentions(p + ".prev"));
+            True("issue #108: and the new one", ModApiPlugin.Log.Mentions("being saved are in " + p + ".tmp"));
         }
 
         /// <summary>
