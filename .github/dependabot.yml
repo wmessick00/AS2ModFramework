@@ -22,6 +22,10 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    # A bad release is often found in its first days, so wait before proposing one. Security updates do
+    # not wait.
+    cooldown:
+      default-days: 7
     # One pull request at a time. There are two actions, they move a few times a year, and a queue
     # of them would be noise rather than news.
     open-pull-requests-limit: 2
