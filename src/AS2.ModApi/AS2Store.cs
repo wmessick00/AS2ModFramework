@@ -22,6 +22,14 @@ namespace AS2.ModApi
         /// <summary>Guards <see cref="Padlocks"/>, and nothing else</summary>
         private static readonly object Gate = new object();
 
+        /// <summary>The swap itself: temp, path, backup</summary>
+        // Replaceable, for the same reason PathGuard.HandlePathOf is: the failure worth checking is a
+        // swap that stops halfway, and nobody can stage that on a runner
+        internal static Action<string, string, string> ReplaceFile = delegate (string temp, string path, string backup)
+        {
+            File.Replace(temp, path, backup, true);
+        };
+
         /// <summary>One padlock per file this process has touched, held for the life of it</summary>
         // #59. Every other piece of shared mutable state here is guarded -- ModMenuRegistry (#16),
         // MessengerBridge.Claim (#46), AS2GameEvents' add and remove (#26) -- and this was not,
@@ -196,7 +204,7 @@ namespace AS2.ModApi
 
             try
             {
-                File.Replace(temp, path, previous, true);
+                ReplaceFile(temp, path, previous);
                 return true;
             }
             catch (Exception replaceFailed)
@@ -205,7 +213,31 @@ namespace AS2.ModApi
                     "Atomic replace of " + path + " failed, falling back to a rename: "
                     + replaceFailed.Message);
 
+                if (!File.Exists(path) && File.Exists(previous))
+                    return FinishReplace(path, temp, previous, ref keepTemp);
+
                 return RenameIntoPlace(path, temp, backup, previous, ref keepTemp);
+            }
+        }
+
+        /// <summary>Finishes a File.Replace that failed after it moved the old file to .prev</summary>
+        // #108. Win32 error 1177: the old file is already under its backup name, the new one is still
+        // the .tmp, and nothing is in between. RenameIntoPlace starts by moving the real file aside,
+        // so it threw here and the cleanup deleted the new contents
+        // Only the second rename is left to do, and .prev already holds the superseded copy
+        private static bool FinishReplace(string path, string temp, string previous, ref bool keepTemp)
+        {
+            try
+            {
+                File.Move(temp, path);
+                return true;
+            }
+            catch
+            {
+                keepTemp = !Restore(previous, path);
+                if (keepTemp)
+                    ModApiPlugin.Log.LogError("The contents that were being saved are in " + temp + ".");
+                throw;
             }
         }
 
