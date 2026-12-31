@@ -11,12 +11,14 @@
     Six rules, in the order they matter:
 
       1. No Broadcast. The framework listens on the game's Messenger bus and never speaks on it.
-      2. No field write into Assembly-CSharp (stfld / stsfld).
+      2. No field write into Assembly-CSharp (stfld / stsfld), and no address taken of a field
+         there (ldflda / ldsflda), which is how a write to part of one is compiled.
       3. No reflective write. Rule 2 alone is not enough, because AccessTools takes a type *name*
          as a string and a reflective SetValue leaves no type reference for a scan to find.
       4. No call into Assembly-CSharp outside a reviewed allowlist. Property getters are NOT
          exempt: the game has getters with side effects -- SongSync.get_Playhead broadcasts
          "SongStartedPlaying" -- so "it is only a getter" is not a safety argument here.
+         Making a delegate from a game method counts as calling it.
       5. Harmony patches stay postfix-only, and stay funnelled through the single helper.
       6. No public member exposes a type from Assembly-CSharp, and no public type inherits one.
          This is what keeps the game events read-only for a subscriber, rather than only for the
@@ -221,7 +223,21 @@ foreach ($type in $allTypes) {
                     continue
                 }
 
-                '^(Call|Callvirt|Newobj)$' {
+                # #111. game.pos.x = 1 takes the address of pos and writes x through it, and x belongs
+                # to a Unity type, so the store alone never names the game. A ref argument is the same.
+                # This also reports a plain read through an address, which is the safe direction: copy
+                # the field to a local first.
+                '^(Ldflda|Ldsflda)$' {
+                    $f = $ins.Operand
+                    if ($null -ne $f -and (Test-IsGameType $f.DeclaringType)) {
+                        Add-Finding 2 $at "takes the address of the game field $(Get-MemberKey $f), which can write it; copy it to a local to read it"
+                    }
+                    continue
+                }
+
+                # Ldftn and Ldvirtftn load a method for a delegate. What runs later is the delegate's
+                # own Invoke, so this is the only instruction that names the game method (#111).
+                '^(Call|Callvirt|Newobj|Ldftn|Ldvirtftn)$' {
                     $m = $ins.Operand
                     if ($null -eq $m) { continue }
                     $key = Get-MemberKey $m
@@ -249,6 +265,11 @@ foreach ($type in $allTypes) {
 
                     # Rule 5 -- collect Harmony patch sites for the dedicated pass below.
                     if ($key -eq 'Harmony::Patch' -or $key -eq 'Harmony::PatchAll') {
+                        # Through a delegate the arguments cannot be followed at all.
+                        if ($code -like 'Ld*') {
+                            Add-Finding 5 $at "takes a delegate to $key; patches must go through $PatchHelper"
+                            continue
+                        }
                         $patchCallSites.Add([pscustomobject]@{
                             Method = $method; Instruction = $ins; Label = $label; Key = $key
                         })

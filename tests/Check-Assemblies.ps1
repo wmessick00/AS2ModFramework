@@ -408,6 +408,74 @@ Same 'and nothing else was flagged by rule 4' $flagged.Count 5
 True 'the message names the full type, so that an entry for it is a copy and paste' `
      ($result.Text -match 'calls Other\.Namespace\.Mode::get_relativePath, which is not on the reviewed allowlist')
 
+# ---- verify-invariants.ps1, rules 1 to 4: a write or a call that goes the long way round --------
+#
+# Issue #111. A write to part of a game field, a game field passed by ref, and a game method called
+# through a delegate all passed. Each method below is one shape, as the C# compiler writes it.
+
+Write-Output ''
+Write-Output 'verify-invariants.ps1: writes through an address and calls through a delegate'
+
+$asm = New-Fixture 'Fixture.Indirect'
+$shapes = Add-PublicClass $asm 'Fixture' 'Shapes'
+$module = $asm.MainModule
+$gameMethod = New-GameCall $module '' 'Game' 'SetScore'
+$gameType = $gameMethod.DeclaringType
+$vector = New-Object Mono.Cecil.TypeReference('UnityEngine', 'Vector3', $module, (New-Object Mono.Cecil.AssemblyNameReference('UnityEngine', ([version]'0.0.0.0'))))
+
+$position = New-Object Mono.Cecil.FieldReference('pos', $vector, $gameType)
+$score    = New-Object Mono.Cecil.FieldReference('score', $module.TypeSystem.Int32, $gameType)
+$partX    = New-Object Mono.Cecil.FieldReference('x', $module.TypeSystem.Single, $vector)
+$ownField = Add-Field $shapes 'own' $vector 'public' -static
+$ownMethod = Add-CallingMethod $shapes 'Handler' @()
+$setValue = New-Object Mono.Cecil.MethodReference('SetValue', $module.TypeSystem.Void, (New-CoreType $module 'System.Reflection' 'FieldInfo'))
+
+# One method for each shape. A step is an opcode name, with an operand where it takes one.
+function Add-Shape($name, $steps) {
+    $m = Add-CallingMethod $shapes $name @()
+    $m.Body.Instructions.Clear()
+    $il = $m.Body.GetILProcessor()
+    foreach ($step in $steps) {
+        $op = [Mono.Cecil.Cil.OpCodes].GetField($step[0]).GetValue($null)
+        if ($step.Count -gt 1) { $il.Append($il.Create($op, $step[1])) } else { $il.Append($il.Create($op)) }
+    }
+    $il.Append($il.Create([Mono.Cecil.Cil.OpCodes]::Ret))
+}
+
+Add-Shape 'WritesField'        @(@('Ldnull'), @('Ldc_I4_1'), @('Stfld', $score))
+Add-Shape 'WritesStatic'       @(@('Ldc_I4_1'), @('Stsfld', $score))
+Add-Shape 'WritesPart'         @(@('Ldnull'), @('Ldflda', $position), @('Ldc_R4', [single]1), @('Stfld', $partX))
+Add-Shape 'WritesPartOfStatic' @(@('Ldsflda', $position), @('Ldc_R4', [single]1), @('Stfld', $partX))
+Add-Shape 'PassesByRef'        @(@('Ldsflda', $score), @('Pop'))
+Add-Shape 'MakesDelegate'      @(@('Ldftn', $gameMethod), @('Pop'))
+Add-Shape 'MakesVirtual'       @(@('Ldnull'), @('Ldvirtftn', $gameMethod), @('Pop'))
+Add-Shape 'BroadcastsLater'    @(@('Ldftn', (New-GameCall $module '' 'Messenger' 'Broadcast')), @('Pop'))
+Add-Shape 'SetsLater'          @(@('Ldnull'), @('Ldvirtftn', $setValue), @('Pop'))
+Add-Shape 'ReadsField'         @(@('Ldsfld', $score), @('Pop'))
+Add-Shape 'WritesOwnPart'      @(@('Ldsflda', $ownField), @('Ldc_R4', [single]1), @('Stfld', $partX))
+Add-Shape 'OwnHandler'         @(@('Ldftn', $ownMethod), @('Pop'))
+
+$dll = Save-Fixture $asm 'indirect.dll'
+$result = Invoke-Script $verify @('-Assembly', $dll, '-CecilPath', $cecil)
+$found = @{}
+foreach ($m in [regex]::Matches($result.Text, '\[rule (\d)\] Fixture\.Shapes::(\w+) at IL_\w+\s+(\S[^\r\n]*)')) {
+    $found[$m.Groups[2].Value] = "$($m.Groups[1].Value) $($m.Groups[3].Value)"
+}
+
+True 'the script fails on them' ($result.ExitCode -eq 1)
+True 'a write to a game field is still reported'        ("$($found['WritesField'])" -like '2 *Game::score*')
+True 'and to a static one'                              ("$($found['WritesStatic'])" -like '2 *Game::score*')
+True 'a write to part of a game field is reported'      ("$($found['WritesPart'])" -like '2 *Game::pos*')
+True 'and to part of a static one'                      ("$($found['WritesPartOfStatic'])" -like '2 *Game::pos*')
+True 'a game field passed by ref is reported'           ("$($found['PassesByRef'])" -like '2 *Game::score*')
+True 'a delegate made from a game method is reported'   ("$($found['MakesDelegate'])" -like '4 *Game::SetScore*')
+True 'and from a virtual one'                           ("$($found['MakesVirtual'])" -like '4 *Game::SetScore*')
+True 'a delegate made from Broadcast is reported'       ("$($found['BroadcastsLater'])" -like '1 *Broadcast*')
+True 'a delegate made from a reflective setter is too'  ("$($found['SetsLater'])" -like '3 *SetValue*')
+False 'reading a game field is not a write'             ($found.ContainsKey('ReadsField'))
+False "writing part of the framework's own field is fine" ($found.ContainsKey('WritesOwnPart'))
+False "a delegate made from the framework's own method is fine" ($found.ContainsKey('OwnHandler'))
+
 
 # ---- Get-NextVersion.ps1, rule 1: the public surface decides major or minor ----------------------
 #
