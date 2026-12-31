@@ -47,6 +47,10 @@
 .PARAMETER PreviousAssembly
     Skip the download and compare against this DLL instead. For testing the comparison by hand.
 
+.PARAMETER RequireSurface
+    Stop when there is a last release but its DLL cannot be read, instead of deciding on the paths
+    alone. For a publish. -Bump and -ForceVersion skip the rules, so they are the way past it.
+
 .PARAMETER MinorPaths
     Repo-relative globs whose change means a minor. Forward slashes. Note that a single asterisk
     crosses a directory separator here, so src/* is already recursive.
@@ -86,6 +90,7 @@ param(
     [string]$AssetPattern = '',
     [string]$AssetEntry = '',
     [string]$PreviousAssembly = '',
+    [switch]$RequireSurface,
     [string[]]$MinorPaths = @(),
     [string[]]$NoBumpPaths = @(),
     [string]$CecilPath = '',
@@ -375,23 +380,26 @@ function Get-LastRelease {
     return ''
 }
 
+# Why the last release's DLL could not be had, for the reasons and for -RequireSurface.
+$script:noPrevious = ''
+
 function Get-PreviousAssembly($tag) {
-    if (-not $AssetPattern -or -not $AssetEntry) { return '' }
+    if (-not $AssetPattern -or -not $AssetEntry) { $script:noPrevious = 'no -AssetPattern and -AssetEntry given'; return '' }
 
     $gh = Get-Command gh -ErrorAction SilentlyContinue
-    if (-not $gh) { return '' }
+    if (-not $gh) { $script:noPrevious = 'gh is not installed'; return '' }
     $slug = Get-RepoSlug
-    if (-not $slug) { return '' }
+    if (-not $slug) { $script:noPrevious = 'the branch tracks no GitHub repository'; return '' }
 
     $cache = Join-Path $RepoRoot 'build\cache\prev'
     if (Test-Path $cache) { Remove-Item $cache -Recurse -Force }
     New-Item -ItemType Directory -Path $cache -Force | Out-Null
 
     $r = Invoke-Native gh @('release', 'download', $tag, '--repo', $slug, '--pattern', $AssetPattern, '--dir', $cache)
-    if ($r.ExitCode -ne 0) { return '' }
+    if ($r.ExitCode -ne 0) { $script:noPrevious = "gh release download failed: $(Get-NativeReason $r)"; return '' }
 
     $zip = Get-ChildItem $cache -Filter *.zip | Select-Object -First 1
-    if (-not $zip) { return '' }
+    if (-not $zip) { $script:noPrevious = "$tag has no zip matching $AssetPattern"; return '' }
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
@@ -406,7 +414,7 @@ function Get-PreviousAssembly($tag) {
         foreach ($e in $archive.Entries) {
             if ($e.FullName.Replace('\', '/') -eq $wanted) { $entry = $e; break }
         }
-        if ($null -eq $entry) { return '' }
+        if ($null -eq $entry) { $script:noPrevious = "$($zip.Name) holds no $AssetEntry"; return '' }
         $out = Join-Path $cache ([IO.Path]::GetFileName($AssetEntry))
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $out, $true)
         return $out
@@ -525,7 +533,20 @@ if ($prev -and (Test-Path $prev)) {
     $reasons.Add('public surface unchanged, falling through to the path rules')
 }
 else {
+    if ($PreviousAssembly) { $script:noPrevious = "not found: $PreviousAssembly" }
+
+    # #110. The path rules cannot answer major, so without the comparison a breaking change went out
+    # as a patch, and one failed download was enough for that.
+    if ($RequireSurface) {
+        throw @"
+Could not read the DLL in $lastTag, so a removed public member cannot be seen: $($script:noPrevious)
+
+Run it again, or name the version yourself with -Bump or an exact version.
+"@
+    }
+
     $reasons.Add('no previous assembly to compare against, so a removed public member cannot be seen here')
+    $reasons.Add("  $($script:noPrevious)")
 }
 
 # Rule 2.
