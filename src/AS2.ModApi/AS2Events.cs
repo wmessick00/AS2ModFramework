@@ -119,27 +119,28 @@ namespace AS2.ModApi
         // so they are the fallback rather than the primary source
         public static string CurrentKey(SelectorKind kind)
         {
+            if (kind != SelectorKind.Skin && kind != SelectorKind.Mode) return null;
             if (kind == SelectorKind.Skin)
             {
                 try
                 {
                     string rel = RingDesignManager.selectedSkinRelativePath;
-                    if (!Str.IsBlank(rel)) return TargetResolver.Normalize(rel);
+                    if (!Str.IsBlank(rel)) return TargetResolver.SelectedKey(TargetResolver.Normalize(rel), kind);
                 }
                 catch (Exception e) { ModApiPlugin.Log.LogWarning("Could not read the selected skin path: " + e.Message); }
 
-                try { return TargetResolver.KeyForFolder(CodeEditor.skinPath); }
+                try { return TargetResolver.SelectedKey(TargetResolver.KeyForFolder(CodeEditor.skinPath), kind); }
                 catch { return null; }
             }
 
             try
             {
                 string rel = ModeSelect.selectedModeScript.relativePath;
-                if (!Str.IsBlank(rel)) return TargetResolver.Normalize("mods/" + rel);
+                if (!Str.IsBlank(rel)) return TargetResolver.SelectedKey(TargetResolver.Normalize("mods/" + rel), kind);
             }
             catch (Exception e) { ModApiPlugin.Log.LogWarning("Could not read the selected mode path: " + e.Message); }
 
-            try { return TargetResolver.KeyForFolder(CodeEditor.modPath); }
+            try { return TargetResolver.SelectedKey(TargetResolver.KeyForFolder(CodeEditor.modPath), kind); }
             catch { return null; }
         }
 

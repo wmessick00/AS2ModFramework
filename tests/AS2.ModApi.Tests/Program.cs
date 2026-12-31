@@ -34,6 +34,7 @@ namespace AS2.ModApi.Tests
 
                 NormalizeAcceptsWhatTheGameHandsOut();
                 NormalizeRejectsEscapes();
+                SelectedTargets();
                 NormalizeResolvesCasingAgainstDisk();
                 KeyForFolderContainment();
                 FolderForKeyContainment();
@@ -51,7 +52,7 @@ namespace AS2.ModApi.Tests
                 HandleChecks.Run();
                 ControlIdChecks.Run();
                 ScrollChecks.Run();
-            UiGeometryChecks.Run();
+                UiGeometryChecks.Run();
                 PatchChecks.Run();
                 ScorecardChecks.Run();
                 FaultChecks.Run();
@@ -112,6 +113,39 @@ namespace AS2.ModApi.Tests
         }
 
         // ---- Normalize ----------------------------------------------------------------------
+
+        /// <summary>Check both selector paths and editor fallbacks against the requested kind.</summary>
+        private static void SelectedTargets()
+        {
+            foreach (string key in new[] { "skins/Plain", "skins/123456/FromWorkshop",
+                "mods/mymode/skins/Dedicated", "mods/123/mymode/skins/456/Custom" })
+            {
+                RingDesignManager.selectedSkinRelativePath = "/" + key;
+                Same("selected skin " + key, AS2Events.CurrentKey(SelectorKind.Skin), key);
+            }
+            foreach (string invalid in new[] { "skins/other/nested", "skins/CON", "skins/Plain.",
+                "BepInEx/plugins", "mods/other/nested/skins/Test", "skins/123/Foo/Extra" })
+            {
+                RingDesignManager.selectedSkinRelativePath = invalid;
+                Null("reject invalid skin key " + invalid, AS2Events.CurrentKey(SelectorKind.Skin));
+            }
+            RingDesignManager.selectedSkinRelativePath = "mods/mymode";
+            Null("a mode cannot supply the skin key", AS2Events.CurrentKey(SelectorKind.Skin));
+            RingDesignManager.selectedSkinRelativePath = null;
+            CodeEditor.skinPath = Abs("BepInEx/plugins");
+            Null("unrelated editor folder", AS2Events.CurrentKey(SelectorKind.Skin));
+            CodeEditor.skinPath = null;
+            ModeSelect.selectedModeScript = new Mode { relativePath = "123/mymode" };
+            Same("Workshop mode", AS2Events.CurrentKey(SelectorKind.Mode), "mods/123/mymode");
+            Null("unknown selector", AS2Events.CurrentKey((SelectorKind)99));
+            ModeSelect.selectedModeScript.relativePath = "mymode/skins/Dedicated";
+            Null("dedicated skin is not a mode", AS2Events.CurrentKey(SelectorKind.Mode));
+            ModeSelect.selectedModeScript.relativePath = null;
+            CodeEditor.modPath = Abs("mods/mymode");
+            Same("editor mode", AS2Events.CurrentKey(SelectorKind.Mode), "mods/mymode");
+            CodeEditor.modPath = null;
+            ModeSelect.selectedModeScript = null;
+        }
 
         private static void NormalizeAcceptsWhatTheGameHandsOut()
         {

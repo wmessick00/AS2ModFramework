@@ -370,7 +370,7 @@ namespace AS2.ModApi
         {
             if (!File.Exists(source)) return null;
 
-            string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture);
+            string stamp = DateTime.UtcNow.ToString(StampFormat, CultureInfo.InvariantCulture);
             string destination = path + "." + stamp + ".bad";
 
             // Two failures inside the same tenth of a microsecond are not going to happen, but a
@@ -388,6 +388,28 @@ namespace AS2.ModApi
             return destination;
         }
 
+        private const string StampFormat = "yyyyMMdd-HHmmss-fffffff";
+
+        /// <summary>Keep manual backups outside the rotation even when they match the search pattern.</summary>
+        private static bool IsQuarantineCopy(string name, string prefix)
+        {
+            const string extension = ".bad";
+            if (!name.StartsWith(prefix, StringComparison.Ordinal)
+                || !name.EndsWith(extension, StringComparison.Ordinal)) return false;
+
+            int length = name.Length - prefix.Length - extension.Length;
+            if (length < StampFormat.Length) return false;
+            DateTime stamp;
+            if (!DateTime.TryParseExact(name.Substring(prefix.Length, StampFormat.Length), StampFormat,
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out stamp)) return false;
+
+            if (length == StampFormat.Length) return true;
+            string suffix = name.Substring(prefix.Length + StampFormat.Length, length - StampFormat.Length);
+            int number;
+            return int.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out number)
+                && number > 0 && suffix == number.ToString("D2", CultureInfo.InvariantCulture);
+        }
+
         /// <summary>Drops the oldest quarantined copies past <see cref="MaxQuarantined"/></summary>
         private static void TrimQuarantined(string path)
         {
@@ -396,14 +418,15 @@ namespace AS2.ModApi
                 string directory = Path.GetDirectoryName(path);
                 if (Str.IsBlank(directory)) return;
 
-                string pattern = Path.GetFileName(path) + ".*.bad";
-                string[] found = Directory.GetFiles(directory, pattern);
-                if (found.Length <= MaxQuarantined) return;
+                string prefix = Path.GetFileName(path) + ".";
+                List<string> ordered = new List<string>();
+                foreach (string file in Directory.GetFiles(directory, prefix + "*.bad"))
+                    if (IsQuarantineCopy(Path.GetFileName(file), prefix)) ordered.Add(file);
+                if (ordered.Count <= MaxQuarantined) return;
 
                 // The timestamp is in the name and sorts chronologically, so the name is the order.
                 // File times are not: a copy restored from a backup carries the wrong one. See the
                 // note on Quarantine for why the stamp needs its fractional part to make this true.
-                List<string> ordered = new List<string>(found);
                 ordered.Sort(StringComparer.Ordinal);
 
                 for (int i = 0; i < ordered.Count - MaxQuarantined; i++)

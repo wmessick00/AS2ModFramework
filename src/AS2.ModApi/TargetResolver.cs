@@ -101,6 +101,32 @@ namespace AS2.ModApi
             return root;
         }
 
+        /// <summary>Accept the same local, Workshop and dedicated folders that Enumerate visits.</summary>
+        internal static string SelectedKey(string key, SelectorKind kind)
+        {
+            if (Str.IsBlank(key)) return null;
+            string[] parts = key.Split('/');
+            if (parts.Length < 2 || parts.Length > 6) return null;
+            foreach (string part in parts)
+                if (!PathGuard.IsPlainFileName(part)) return null;
+            bool skin = kind == SelectorKind.Skin;
+            if (!skin && kind != SelectorKind.Mode) return null;
+            if (string.Equals(parts[0], skin ? "skins" : "mods", StringComparison.OrdinalIgnoreCase))
+                return IsTargetFolder(parts, 0, parts.Length) ? key : null;
+
+            if (!skin || !string.Equals(parts[0], "mods", StringComparison.OrdinalIgnoreCase)) return null;
+            for (int i = 2; i <= 3 && i < parts.Length; i++)
+                if (string.Equals(parts[i], "skins", StringComparison.OrdinalIgnoreCase)
+                    && IsTargetFolder(parts, 0, i) && IsTargetFolder(parts, i, parts.Length)) return key;
+            return null;
+        }
+
+        /// <summary>A Workshop container adds one numeric segment before the target folder.</summary>
+        private static bool IsTargetFolder(string[] parts, int start, int end)
+        {
+            return end - start == 2 || (end - start == 3 && WorkshopContainer.IsMatch(parts[start + 1]));
+        }
+
         /// <summary>Normalises a game-relative path into a storage key</summary>
         // The game hands these out with a leading slash, and sometimes with backslashes or doubled
         // separators (RingDesignManager.selectedSkinRelativePath is "/skins/Rainbowdrive")

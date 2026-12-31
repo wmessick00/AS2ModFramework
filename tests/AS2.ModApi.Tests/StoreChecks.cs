@@ -442,6 +442,11 @@ namespace AS2.ModApi.Tests
         private static void QuarantineKeepsOnlyTheMostRecentFew()
         {
             string p = Path_("repeat.json");
+            string[] manual = { "000-manual", "20000231-000000-0000000", "20000101-000000-000000000",
+                                "20000101-000000-00000001", "20000101-000000-0000000001" };
+            foreach (string label in manual) File.WriteAllText(p + "." + label + ".bad", "keep");
+            string collision = p + ".20000101-000000-000000001.bad";
+            File.WriteAllText(collision, "old");
 
             for (int i = 0; i < 8; i++)
             {
@@ -450,7 +455,10 @@ namespace AS2.ModApi.Tests
             }
 
             string[] kept = Directory.GetFiles(_dir, "repeat.json.*.bad");
-            True("repeated quarantine keeps at most five copies, kept " + kept.Length, kept.Length <= 5);
+            foreach (string label in manual)
+                True("manual copy survives rotation: " + label, File.Exists(p + "." + label + ".bad"));
+            True("rotation includes numbered collisions", !File.Exists(collision));
+            True("only five generated backups remain", kept.Length == manual.Length + 5);
 
             bool newestSurvived = false;
             foreach (string f in kept)
