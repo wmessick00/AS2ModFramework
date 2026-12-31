@@ -395,6 +395,7 @@ $verdict = & (Join-Path $PSScriptRoot 'Get-NextVersion.ps1') `
     -CurrentVersion $version `
     -AssetPattern $assetPattern `
     -AssetEntry $assetEntry `
+    -RequireSurface:$Publish `
     -MinorPaths $MinorPaths `
     -NoBumpPaths $NoBumpPaths `
     -AudiosurfDir $AudiosurfDir `

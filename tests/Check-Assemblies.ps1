@@ -614,6 +614,82 @@ $addition = Get-Verdict $onePublicMethod `
     { param($a) $t = Add-Class $a 'Api'; [void](Add-Method $t 'Run' 'public' -params @(Str $a) -return (Int $a)); [void](Add-Method $t 'Extra') }
 
 Same 'the next version after an addition steps the minor' $addition.Next '1.1.0'
+
+# ---- The last release cannot be read
+#
+# Issue #110. A failed download skipped the comparison, and the path rules then called a breaking
+# change a patch. gh is a function here, and the repository has one commit past the tag.
+
+Write-Output ''
+Write-Output 'Get-NextVersion.ps1, when the last release cannot be read'
+
+$branch = "$(& git -C $repo rev-parse --abbrev-ref HEAD)".Trim()
+[IO.File]::WriteAllText((Join-Path $repo 'changed.txt'), 'changed')
+foreach ($cmd in @(
+        @('add', '.'),
+        @('-c', 'user.email=check@example.invalid', '-c', 'user.name=check', 'commit', '-q', '-m', 'work'),
+        @('remote', 'add', 'origin', 'https://github.com/owner/repo.git'),
+        @('update-ref', "refs/remotes/origin/$branch", 'HEAD'),
+        @('config', "branch.$branch.remote", 'origin'),
+        @('config', "branch.$branch.merge", "refs/heads/$branch"))) {
+    & git -C $repo @cmd 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "git $($cmd -join ' ') failed in the fixture repository" }
+}
+
+function global:gh {
+    $a = @($args)
+    $global:GhCalls.Add(($a -join ' '))
+    $global:LASTEXITCODE = 0
+    if ($a[1] -eq 'view') { return '{"tagName":"v1.0.0"}' }
+    if ($global:GhZip) { Copy-Item $global:GhZip $a[[Array]::IndexOf($a, '--dir') + 1]; return }
+    $global:LASTEXITCODE = 1
+    Write-Error 'net/http: TLS handshake timeout'
+}
+
+$built = New-Fixture 'Fixture.Unread'
+& $onePublicMethod $built
+$builtPath = Save-Fixture $built 'unread.dll'
+
+function Get-UnreadVerdict($more = @{}, $zip = '') {
+    $global:GhCalls = New-Object System.Collections.Generic.List[string]
+    $global:GhZip = $zip
+    try {
+        $v = & $nextVersion -RepoRoot $repo -Assembly $builtPath -CurrentVersion '1.0.0' -CecilPath $cecil `
+                            -AssetPattern 'Api-*.zip' -AssetEntry 'BepInEx/plugins/AS2.ModApi.dll' @more
+        return [pscustomobject]@{ Verdict = $v; Error = '' }
+    }
+    catch { return [pscustomobject]@{ Verdict = $null; Error = $_.Exception.Message } }
+}
+
+try {
+    $r = Get-UnreadVerdict @{ RequireSurface = $true }
+    True 'a publish stops when the last release cannot be downloaded' ($null -eq $r.Verdict)
+    True 'and says what gh said' ($r.Error -like '*TLS handshake timeout*')
+
+    # A zip that downloads and does not hold the DLL.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $emptyDir = Join-Path $work 'not-the-dll'
+    New-Item -ItemType Directory -Path $emptyDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $emptyDir 'README.txt'), 'nothing here')
+    $emptyZip = Join-Path $work 'Api-1.0.0.zip'
+    [IO.Compression.ZipFile]::CreateFromDirectory($emptyDir, $emptyZip)
+
+    $r = Get-UnreadVerdict @{ RequireSurface = $true } $emptyZip
+    True 'a publish stops when the download does not hold the DLL' ($null -eq $r.Verdict)
+    True 'and names the file it wanted' ($r.Error -like '*holds no BepInEx/plugins/AS2.ModApi.dll*')
+
+    $r = Get-UnreadVerdict @{ RequireSurface = $true; Bump = 'major' }
+    Same '-Bump is the way past it' $r.Verdict.Next '2.0.0'
+    Same 'and downloads nothing' $global:GhCalls.Count 0
+
+    $r = Get-UnreadVerdict
+    Same 'packing without a publish still falls back to the paths' $r.Verdict.Level 'patch'
+    True 'and now says why' (@(@($r.Verdict.Reasons) | Where-Object { $_ -like '*TLS handshake timeout*' }).Count -eq 1)
+}
+finally {
+    Remove-Item function:gh -ErrorAction SilentlyContinue
+    Remove-Variable -Name GhCalls, GhZip -Scope Global -ErrorAction SilentlyContinue
+}
 }
 catch {
     # Where it stopped, and not only why. A fixture that cannot be written, or a script that throws
